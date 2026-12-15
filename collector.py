@@ -498,20 +498,25 @@ def main() -> None:
         return
 
     while True:
+        cycle_ok = False
         try:
             collect_once(adb, args.device, load_wait=args.wait, max_zones=args.max_zones)
             if args.publish:
                 import publisher
                 publisher.publish()
+            cycle_ok = True
         except Exception as exc:
-            print(f"[ERROR] 수집/배포 중 오류 발생: {exc}")
+            print(f"[ERROR] 수집/배포 중 오류 발생 (배포 생략): {exc}")
             write_collector_status({"state": "error", "message": str(exc)})
         if args.interval > 0:
             print(f"다음 수집까지 {args.interval}초 대기...")
             time.sleep(args.interval)
-        else:
+        elif cycle_ok:
             print("배포 완료 -> 바로 다음 수집 사이클을 시작합니다.")
             time.sleep(2)
+        else:
+            print("오류로 이번 배포를 건너뛰었습니다 -> 5초 후 다음 수집 사이클을 재시도합니다.")
+            time.sleep(5)
 
 
 if __name__ == "__main__":
