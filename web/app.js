@@ -168,10 +168,11 @@ async function handleActionButton() {
 }
 
 function updateCollectButton() {
+  const updatedText = `마지막 업데이트: ${formatTime(state.data?.updated_at)}`;
   if (!IS_LOCAL_API) {
     els.btnCollect.disabled = false;
     els.btnCollect.textContent = "↻ 최신 현황 새로고침";
-    els.collectorBanner.textContent = "5분 주기 자동 갱신 · 실시간 빈자리 현황";
+    els.collectorBanner.textContent = updatedText;
     return;
   }
 
@@ -179,10 +180,12 @@ function updateCollectButton() {
     state.collector && (state.collector.process_running || state.collector.state === "running");
   els.btnCollect.disabled = !!running;
   els.btnCollect.textContent = running ? "수집 진행 중..." : "▶ 지금 전체 수집";
-  if (state.collector && state.collector.message) {
+  if (running && state.collector && state.collector.message) {
     const progress =
-      running && state.collector.collected != null ? ` (${state.collector.collected}개 완료)` : "";
+      state.collector.collected != null ? ` (${state.collector.collected}개 완료)` : "";
     els.collectorBanner.textContent = `${state.collector.message}${progress}`;
+  } else {
+    els.collectorBanner.textContent = updatedText;
   }
 }
 

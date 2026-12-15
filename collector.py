@@ -474,7 +474,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="MyDH LDPlayer 35-zone parking collector")
     parser.add_argument("--adb", default=None, help="Path to adb.exe")
     parser.add_argument("--device", default="emulator-5554", help="ADB device serial")
-    parser.add_argument("--interval", type=int, default=300, help="Seconds between full cycles (default: 300 = 5 min)")
+    parser.add_argument("--interval", type=int, default=0, help="Seconds to wait between full cycles (default: 0 = immediate)")
     parser.add_argument("--wait", type=float, default=1.5, help="Seconds to wait after tapping a zone (default: 1.5)")
     parser.add_argument("--once", action="store_true", help="Run one collection cycle and exit")
     parser.add_argument("--publish", action="store_true", help="Automatically publish to GitHub Pages after each cycle")
@@ -500,8 +500,12 @@ def main() -> None:
         except Exception as exc:
             print(f"[ERROR] 수집/배포 중 오류 발생: {exc}")
             write_collector_status({"state": "error", "message": str(exc)})
-        print(f"다음 수집까지 {args.interval}초({args.interval // 60}분) 대기...")
-        time.sleep(args.interval)
+        if args.interval > 0:
+            print(f"다음 수집까지 {args.interval}초 대기...")
+            time.sleep(args.interval)
+        else:
+            print("배포 완료 -> 바로 다음 수집 사이클을 시작합니다.")
+            time.sleep(2)
 
 
 if __name__ == "__main__":
