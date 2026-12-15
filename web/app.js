@@ -20,9 +20,7 @@ const state = {
 
 const els = {
   collectorBanner: document.getElementById("collector-banner"),
-  kpiTotalCapacity: document.getElementById("kpi-total-capacity"),
   kpiTotalEmpty: document.getElementById("kpi-total-empty"),
-  kpiUpdatedAt: document.getElementById("kpi-updated-at"),
   btnCollect: document.getElementById("btn-collect"),
   tabAll: document.getElementById("tab-all"),
   tabA: document.getElementById("tab-a"),
@@ -258,9 +256,7 @@ function renderKpis() {
   const d = state.data;
   const cap = OFFICIAL_TOTAL_CAPACITY;
   const pct = cap > 0 ? Math.round((d.total_empty / cap) * 100) : 0;
-  els.kpiTotalCapacity.textContent = `${cap.toLocaleString()}대`;
-  els.kpiTotalEmpty.textContent = `${d.total_empty.toLocaleString()}대 (${pct}%)`;
-  els.kpiUpdatedAt.textContent = formatTime(d.updated_at);
+  els.kpiTotalEmpty.textContent = `${d.total_empty} / ${cap} (${pct}%)`;
 
   const aZones = d.zones.filter((z) => z.block === "A");
   const bZones = d.zones.filter((z) => z.block === "B");

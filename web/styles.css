@@ -84,6 +84,16 @@ body {
   min-width: 108px;
 }
 
+.kpi-card.kpi-summary-only {
+  justify-content: center;
+  align-items: center;
+  padding: 9px 16px;
+}
+
+.kpi-card.kpi-summary-only .kpi-value {
+  margin-top: 0;
+}
+
 .kpi-label {
   font-size: 11px;
   color: var(--muted);
