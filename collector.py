@@ -312,6 +312,8 @@ def collect_once(
     root = open_dropdown(adb, device, dropdown_xy)
     root = scroll_dropdown_to_top(adb, device, dropdown_xy)
 
+    all_35_ids = [z["id"] for z in analyzer.load_zone_definitions()]
+    all_35_set = set(all_35_ids)
     ordered_ids: list[str] = []
     collected: set[str] = set()
     stale_scrolls = 0
@@ -430,6 +432,10 @@ def collect_once(
 
             if max_zones and len(collected) >= max_zones:
                 print(f"최대 테스트 구역 수({max_zones}) 도달로 종료합니다.")
+                break
+
+            if all_35_set.issubset(collected):
+                print("35개 전체 구역 캡처 완료 -> 추가 스크롤 없이 즉시 배포 단계로 이동합니다.")
                 break
 
             # Re-open dropdown for next zone
