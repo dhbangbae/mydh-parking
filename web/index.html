@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>디에이치방배 주차 현황</title>
+  <meta name="description" content="디에이치 방배 35개 구역 실시간 빈자리 현황 (5분 주기 자동 갱신)" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://dhbangbae.github.io/mydh-parking/" />
+  <meta property="og:title" content="디에이치방배 주차 현황" />
+  <meta property="og:description" content="디에이치 방배 35개 구역 실시간 빈자리 현황 (5분 주기 자동 갱신)" />
+  <meta property="og:image" content="https://dhbangbae.github.io/mydh-parking/og-image.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="디에이치방배 주차 현황" />
+  <meta name="twitter:description" content="디에이치 방배 35개 구역 실시간 빈자리 현황 (5분 주기 자동 갱신)" />
+  <meta name="twitter:image" content="https://dhbangbae.github.io/mydh-parking/og-image.jpg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">P</div>
+      <div>
+        <h1>디에이치방배 주차 현황</h1>
+        <p id="collector-banner" class="subtitle">5분 주기 자동 갱신 · 실시간 빈자리 현황</p>
+      </div>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi-card hide-mobile">
+        <span class="kpi-label">전체 주차대수</span>
+        <strong id="kpi-total-capacity" class="kpi-value">-</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">현재 빈자리</span>
+        <strong id="kpi-total-empty" class="kpi-value accent">-</strong>
+      </div>
+      <div class="kpi-card hide-mobile">
+        <span class="kpi-label">마지막 갱신</span>
+        <strong id="kpi-updated-at" class="kpi-value small">-</strong>
+      </div>
+      <button id="btn-collect" class="btn-primary" type="button">
+        ▶ 지금 전체 수집
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="block-tabs">
+        <button id="tab-all" class="tab-btn active" data-block="ALL" type="button">전체</button>
+        <button id="tab-a" class="tab-btn" data-block="A" type="button">A블록</button>
+        <button id="tab-b" class="tab-btn" data-block="B" type="button">B블록</button>
+      </div>
+
+      <div class="filter-group">
+        <div class="filter-label-row">
+          <label class="filter-label" for="building-select">동 선택</label>
+          <button id="btn-my-building" class="my-building-btn" type="button" title="기본 거주 동 설정 변경">🏠 내 동 설정</button>
+        </div>
+        <div class="select-row">
+          <select id="building-select" class="building-select">
+            <option value="ALL">전체 동</option>
+          </select>
+          <button id="btn-reset-filter" class="reset-chip" type="button" title="필터 초기화">초기화</button>
+        </div>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">층 선택</span>
+        <div id="floor-filters" class="floor-filters"></div>
+      </div>
+
+      <div class="sidebar-header">
+        <span>구역 목록</span>
+        <span id="zone-list-count" class="muted">-</span>
+      </div>
+
+      <ul id="zone-list" class="zone-list"></ul>
+    </aside>
+
+    <section class="viewer-panel">
+      <div class="viewer-toolbar">
+        <div class="viewer-title">
+          <h2 id="current-zone-title">A_B1_1</h2>
+          <span id="current-zone-badge" class="status-pill">-</span>
+        </div>
+
+        <div class="viewer-controls">
+          <div class="zoom-controls">
+            <button id="btn-zoom-out" class="icon-btn" type="button" title="축소">−</button>
+            <span id="zoom-label">100%</span>
+            <button id="btn-zoom-in" class="icon-btn" type="button" title="확대">+</button>
+            <button id="btn-zoom-reset" class="icon-btn" type="button" title="초기화">⟲</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="map-viewport" class="map-viewport">
+        <div id="map-stage" class="map-stage">
+          <img id="map-image" class="map-image" alt="주차장 현황 도면" draggable="false" />
+          <div id="marker-layer" class="marker-layer"></div>
+        </div>
+
+        <div id="empty-state" class="empty-state hidden">
+          <div class="empty-icon">🅿️</div>
+          <h3 id="empty-state-title">아직 수집된 스샷이 없습니다</h3>
+          <p>
+            잠시 후 다시 확인해 주세요.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 최초 접속 시 거주 동 선택 모달 -->
+  <div id="welcome-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <div class="modal-card">
+      <div class="modal-icon">🏢</div>
+      <h2 id="welcome-title">몇 동에 사시나요?</h2>
+      <p class="modal-desc">
+        거주 동을 선택해 두시면 다음 접속부터 해당 동 주차 현황을 바로 보여드립니다.<br />
+        (언제든 다른 동·층도 자유롭게 보실 수 있습니다)
+      </p>
+      <select id="modal-building-select" class="modal-select">
+        <option value="">동을 선택해 주세요</option>
+      </select>
+      <div class="modal-actions">
+        <button id="btn-modal-confirm" class="btn-primary modal-btn-main" type="button">선택 완료</button>
+        <button id="btn-modal-skip" class="modal-btn-sub" type="button">전체 동 보기</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

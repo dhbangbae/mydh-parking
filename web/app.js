@@ -1,0 +1,615 @@
+const IS_LOCAL_API =
+  window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
+const SAVED_BUILDING_KEY = "dh_bangbae_default_building";
+
+const state = {
+  data: null,
+  collector: null,
+  blockFilter: "ALL",
+  buildingFilter: "ALL",
+  floorFilter: "ALL",
+  selectedZoneId: null,
+  initializedDefault: false,
+  showHighlight: true,
+  showNumbers: true,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  lastImageKey: "",
+};
+
+const els = {
+  collectorBanner: document.getElementById("collector-banner"),
+  kpiTotalCapacity: document.getElementById("kpi-total-capacity"),
+  kpiTotalEmpty: document.getElementById("kpi-total-empty"),
+  kpiUpdatedAt: document.getElementById("kpi-updated-at"),
+  btnCollect: document.getElementById("btn-collect"),
+  tabAll: document.getElementById("tab-all"),
+  tabA: document.getElementById("tab-a"),
+  tabB: document.getElementById("tab-b"),
+  buildingSelect: document.getElementById("building-select"),
+  btnMyBuilding: document.getElementById("btn-my-building"),
+  btnResetFilter: document.getElementById("btn-reset-filter"),
+  welcomeModal: document.getElementById("welcome-modal"),
+  modalBuildingSelect: document.getElementById("modal-building-select"),
+  btnModalConfirm: document.getElementById("btn-modal-confirm"),
+  btnModalSkip: document.getElementById("btn-modal-skip"),
+  floorFilters: document.getElementById("floor-filters"),
+  zoneList: document.getElementById("zone-list"),
+  zoneListCount: document.getElementById("zone-list-count"),
+  currentZoneTitle: document.getElementById("current-zone-title"),
+  currentZoneBadge: document.getElementById("current-zone-badge"),
+  zoomLabel: document.getElementById("zoom-label"),
+  btnZoomIn: document.getElementById("btn-zoom-in"),
+  btnZoomOut: document.getElementById("btn-zoom-out"),
+  btnZoomReset: document.getElementById("btn-zoom-reset"),
+  mapViewport: document.getElementById("map-viewport"),
+  mapStage: document.getElementById("map-stage"),
+  mapImage: document.getElementById("map-image"),
+  markerLayer: document.getElementById("marker-layer"),
+  emptyState: document.getElementById("empty-state"),
+  emptyStateTitle: document.getElementById("empty-state-title"),
+};
+
+async function fetchStatus() {
+  const ts = Date.now();
+  if (IS_LOCAL_API) {
+    try {
+      const [statusRes, colRes] = await Promise.all([
+        fetch(`/api/status?t=${ts}`),
+        fetch(`/api/collector?t=${ts}`),
+      ]);
+      if (statusRes.ok) {
+        state.data = await statusRes.json();
+        state.collector = colRes.ok ? await colRes.json() : null;
+      } else {
+        throw new Error("local api unavailable");
+      }
+    } catch {
+      const res = await fetch(`./data/parking_status.json?t=${ts}`);
+      state.data = await res.json();
+      state.collector = null;
+    }
+  } else {
+    const res = await fetch(`./data/parking_status.json?t=${ts}`);
+    state.data = await res.json();
+    state.collector = null;
+  }
+
+  if (!state.initializedDefault && state.data.zones.length > 0) {
+    state.initializedDefault = true;
+    const saved = localStorage.getItem(SAVED_BUILDING_KEY);
+    if (saved) {
+      state.buildingFilter = saved;
+      updateMyBuildingButtonLabel(saved);
+    } else {
+      openWelcomeModal();
+    }
+    ensureSelectedZoneInFilter();
+  }
+
+  if (!state.selectedZoneId && state.data.zones.length > 0) {
+    const firstActive = state.data.zones.find((z) => z.has_capture);
+    state.selectedZoneId = (firstActive || state.data.zones[0]).id;
+  }
+  renderAll();
+}
+
+function getAllBuildingNames() {
+  if (!state.data) return [];
+  const set = new Set();
+  for (const z of state.data.zones) {
+    for (const b of z.buildings || []) set.add(b);
+  }
+  return [...set].sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0));
+}
+
+function updateMyBuildingButtonLabel(saved) {
+  if (!els.btnMyBuilding) return;
+  els.btnMyBuilding.textContent =
+    saved && saved !== "ALL" ? `🏠 내 동: ${saved}` : "🏠 내 동 설정";
+}
+
+function openWelcomeModal() {
+  const buildings = getAllBuildingNames();
+  const saved = localStorage.getItem(SAVED_BUILDING_KEY) || "";
+  const opts = [`<option value="">동을 선택해 주세요</option>`];
+  for (const b of buildings) {
+    opts.push(`<option value="${b}" ${saved === b ? "selected" : ""}>${b}</option>`);
+  }
+  els.modalBuildingSelect.innerHTML = opts.join("");
+  els.welcomeModal.classList.remove("hidden");
+}
+
+function closeWelcomeModal() {
+  els.welcomeModal.classList.add("hidden");
+}
+
+function applySavedBuilding(building) {
+  localStorage.setItem(SAVED_BUILDING_KEY, building);
+  updateMyBuildingButtonLabel(building);
+  state.blockFilter = "ALL";
+  state.buildingFilter = building;
+  state.floorFilter = "ALL";
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.block === "ALL");
+  });
+  ensureSelectedZoneInFilter();
+  closeWelcomeModal();
+  renderAll();
+}
+
+async function handleActionButton() {
+  if (!IS_LOCAL_API) {
+    els.btnCollect.disabled = true;
+    els.btnCollect.textContent = "새로고침 중...";
+    try {
+      state.lastImageKey = "";
+      await fetchStatus();
+    } finally {
+      els.btnCollect.disabled = false;
+      els.btnCollect.textContent = "↻ 최신 현황 새로고침";
+    }
+    return;
+  }
+
+  els.btnCollect.disabled = true;
+  els.btnCollect.textContent = "수집 시작 중...";
+  try {
+    const res = await fetch("/api/collect-now", { method: "POST" });
+    const body = await res.json();
+    els.collectorBanner.textContent = body.message;
+    await fetchStatus();
+  } catch {
+    els.collectorBanner.textContent = "수집 요청 실패: 서버 상태를 확인해 주세요.";
+  } finally {
+    updateCollectButton();
+  }
+}
+
+function updateCollectButton() {
+  if (!IS_LOCAL_API) {
+    els.btnCollect.disabled = false;
+    els.btnCollect.textContent = "↻ 최신 현황 새로고침";
+    els.collectorBanner.textContent = "5분 주기 자동 갱신 · 실시간 빈자리 현황";
+    return;
+  }
+
+  const running =
+    state.collector && (state.collector.process_running || state.collector.state === "running");
+  els.btnCollect.disabled = !!running;
+  els.btnCollect.textContent = running ? "수집 진행 중..." : "▶ 지금 전체 수집";
+  if (state.collector && state.collector.message) {
+    const progress =
+      running && state.collector.collected != null ? ` (${state.collector.collected}개 완료)` : "";
+    els.collectorBanner.textContent = `${state.collector.message}${progress}`;
+  }
+}
+
+function formatTime(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("ko-KR", { hour12: false });
+}
+
+function getZonesByBlockAndBuilding() {
+  if (!state.data) return [];
+  return state.data.zones.filter((z) => {
+    if (state.blockFilter !== "ALL" && z.block !== state.blockFilter) return false;
+    if (state.buildingFilter !== "ALL") {
+      const bList = z.buildings || [];
+      if (!bList.includes(state.buildingFilter)) return false;
+    }
+    return true;
+  });
+}
+
+function getFilteredZones() {
+  return getZonesByBlockAndBuilding().filter((z) => {
+    if (state.floorFilter !== "ALL" && z.floor !== state.floorFilter) return false;
+    return true;
+  });
+}
+
+function renderBuildingSelect() {
+  const pool =
+    state.blockFilter === "ALL"
+      ? state.data.zones
+      : state.data.zones.filter((z) => z.block === state.blockFilter);
+
+  const bMap = new Map();
+  for (const z of pool) {
+    for (const b of z.buildings || []) {
+      if (!bMap.has(b)) {
+        bMap.set(b, { empty: 0, total: 0, floors: new Set() });
+      }
+      const info = bMap.get(b);
+      info.empty += z.empty_count || 0;
+      info.total += z.total_spots || 0;
+      info.floors.add(z.floor);
+    }
+  }
+
+  const sortedBuildings = [...bMap.keys()].sort((a, b) => {
+    const na = parseInt(a, 10) || 0;
+    const nb = parseInt(b, 10) || 0;
+    return na - nb;
+  });
+
+  if (state.buildingFilter !== "ALL" && !bMap.has(state.buildingFilter)) {
+    state.buildingFilter = "ALL";
+  }
+
+  const opts = [`<option value="ALL">전체 동</option>`];
+  for (const b of sortedBuildings) {
+    opts.push(
+      `<option value="${b}" ${state.buildingFilter === b ? "selected" : ""}>${b}</option>`
+    );
+  }
+  els.buildingSelect.innerHTML = opts.join("");
+}
+
+const OFFICIAL_TOTAL_CAPACITY = 5557;
+
+function renderKpis() {
+  const d = state.data;
+  const cap = OFFICIAL_TOTAL_CAPACITY;
+  const pct = cap > 0 ? Math.round((d.total_empty / cap) * 100) : 0;
+  els.kpiTotalCapacity.textContent = `${cap.toLocaleString()}대`;
+  els.kpiTotalEmpty.textContent = `${d.total_empty.toLocaleString()}대 (${pct}%)`;
+  els.kpiUpdatedAt.textContent = formatTime(d.updated_at);
+
+  const aZones = d.zones.filter((z) => z.block === "A");
+  const bZones = d.zones.filter((z) => z.block === "B");
+  const aEmpty = aZones.reduce((s, z) => s + (z.empty_count || 0), 0);
+  const bEmpty = bZones.reduce((s, z) => s + (z.empty_count || 0), 0);
+  els.tabAll.textContent = `전체 (${d.total_zones})`;
+  els.tabA.textContent = `A블록 (${aEmpty})`;
+  els.tabB.textContent = `B블록 (${bEmpty})`;
+
+  updateCollectButton();
+}
+
+function renderFloorFilters() {
+  const pool = getZonesByBlockAndBuilding();
+
+  const uniqueFloors = [...new Set(pool.map((z) => z.floor))].sort();
+  const floors = ["ALL", ...uniqueFloors];
+
+  if (!floors.includes(state.floorFilter)) {
+    state.floorFilter = "ALL";
+  }
+
+  els.floorFilters.innerHTML = floors
+    .map((f) => {
+      const fEmpty =
+        f === "ALL"
+          ? null
+          : pool.filter((z) => z.floor === f).reduce((s, z) => s + (z.empty_count || 0), 0);
+      const label = f === "ALL" ? "전체 층" : `${f} (${fEmpty})`;
+      return `<button class="floor-chip ${state.floorFilter === f ? "active" : ""}" data-floor="${f}" type="button">${label}</button>`;
+    })
+    .join("");
+
+  els.floorFilters.querySelectorAll(".floor-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.floorFilter = btn.dataset.floor;
+      ensureSelectedZoneInFilter();
+      renderFloorFilters();
+      renderZoneList();
+      renderViewer();
+    });
+  });
+}
+
+function ensureSelectedZoneInFilter() {
+  const filtered = getFilteredZones();
+  if (filtered.length > 0 && !filtered.some((z) => z.id === state.selectedZoneId)) {
+    state.selectedZoneId = filtered[0].id;
+    resetZoom();
+  }
+}
+
+function renderZoneList() {
+  const zones = getFilteredZones();
+  els.zoneListCount.textContent = `${zones.length}개`;
+
+  els.zoneList.innerHTML = zones
+    .map((z) => {
+      const isSelected = z.id === state.selectedZoneId;
+      const badge = z.has_capture
+        ? `<span class="zone-badge live">${z.empty_count} / ${z.total_spots || z.empty_count}</span>`
+        : `<span class="zone-badge pending">대기중</span>`;
+      return `
+        <li class="zone-item ${isSelected ? "selected" : ""}" data-id="${z.id}">
+          <div class="zone-item-main">
+            <span class="zone-code">${z.id} · ${z.block}블록 ${z.floor}</span>
+          </div>
+          ${badge}
+        </li>
+      `;
+    })
+    .join("");
+
+  els.zoneList.querySelectorAll(".zone-item").forEach((item) => {
+    item.addEventListener("click", () => {
+      state.selectedZoneId = item.dataset.id;
+      resetZoom();
+      renderZoneList();
+      renderViewer();
+    });
+  });
+}
+
+function resolveMapUrl(zone) {
+  if (!zone.map_url) return null;
+  if (!IS_LOCAL_API && zone.map_url.startsWith("/assets/maps/")) {
+    return `./maps/${zone.map_url.split("/").pop()}`;
+  }
+  return zone.map_url;
+}
+
+function renderViewer() {
+  const zone = state.data.zones.find((z) => z.id === state.selectedZoneId);
+  if (!zone) return;
+
+  const bSuffix = zone.buildings_label ? ` · ${zone.buildings_label}` : "";
+  els.currentZoneTitle.textContent = `${zone.id}${bSuffix} (${zone.floor})`;
+
+  const mapUrl = resolveMapUrl(zone);
+  if (!zone.has_capture || !mapUrl) {
+    els.currentZoneBadge.textContent = "미수집 구역";
+    els.mapStage.style.display = "none";
+    els.emptyState.classList.remove("hidden");
+    els.emptyStateTitle.textContent = `${zone.id} 구역 데이터가 아직 없습니다`;
+    return;
+  }
+
+  els.emptyState.classList.add("hidden");
+  els.mapStage.style.display = "inline-block";
+  const zTotal = zone.total_spots || zone.empty_count;
+  els.currentZoneBadge.textContent = `빈자리 ${zone.empty_count} / 전체 ${zTotal}대`;
+
+  const imgKey = `${zone.id}|${zone.updated_at || ""}`;
+  if (state.lastImageKey !== imgKey) {
+    els.mapImage.src = `${mapUrl}?t=${encodeURIComponent(zone.updated_at || Date.now())}`;
+    state.lastImageKey = imgKey;
+  }
+
+  renderMarkers(zone);
+}
+
+function renderMarkers(zone) {
+  const frag = document.createDocumentFragment();
+
+  if (state.showHighlight) {
+    for (const spot of zone.spots || []) {
+      const el = document.createElement("div");
+      el.className = "spot-marker regular";
+      el.style.left = `${(spot.x_pct * 100).toFixed(3)}%`;
+      el.style.top = `${(spot.y_pct * 100).toFixed(3)}%`;
+      el.title = `빈칸 #${spot.id}`;
+      if (state.showNumbers) {
+        el.textContent = String(spot.id);
+      }
+      frag.appendChild(el);
+    }
+  }
+
+  els.markerLayer.innerHTML = "";
+  els.markerLayer.appendChild(frag);
+}
+
+function applyTransform() {
+  els.mapStage.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+  els.zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`;
+}
+
+function resetZoom() {
+  state.zoom = 1;
+  state.panX = 0;
+  state.panY = 0;
+  applyTransform();
+}
+
+function renderAll() {
+  renderKpis();
+  renderBuildingSelect();
+  renderFloorFilters();
+  renderZoneList();
+  renderViewer();
+}
+
+// Event bindings
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.blockFilter = btn.dataset.block;
+    state.buildingFilter = "ALL";
+    state.floorFilter = "ALL";
+    ensureSelectedZoneInFilter();
+    renderAll();
+  });
+});
+
+els.buildingSelect.addEventListener("change", (e) => {
+  state.buildingFilter = e.target.value;
+  state.floorFilter = "ALL";
+  ensureSelectedZoneInFilter();
+  renderFloorFilters();
+  renderZoneList();
+  renderViewer();
+});
+
+els.btnResetFilter.addEventListener("click", () => {
+  state.blockFilter = "ALL";
+  state.buildingFilter = "ALL";
+  state.floorFilter = "ALL";
+  document.querySelectorAll(".tab-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.block === "ALL");
+  });
+  ensureSelectedZoneInFilter();
+  renderAll();
+});
+
+els.btnMyBuilding.addEventListener("click", openWelcomeModal);
+
+els.btnModalConfirm.addEventListener("click", () => {
+  const chosen = els.modalBuildingSelect.value;
+  if (!chosen) {
+    els.modalBuildingSelect.focus();
+    return;
+  }
+  applySavedBuilding(chosen);
+});
+
+els.btnModalSkip.addEventListener("click", () => {
+  applySavedBuilding("ALL");
+});
+
+els.welcomeModal.addEventListener("click", (e) => {
+  if (e.target === els.welcomeModal && localStorage.getItem(SAVED_BUILDING_KEY)) {
+    closeWelcomeModal();
+  }
+});
+
+els.btnCollect.addEventListener("click", handleActionButton);
+
+els.btnZoomIn.addEventListener("click", () => {
+  state.zoom = Math.min(3, +(state.zoom + 0.25).toFixed(2));
+  applyTransform();
+});
+
+els.btnZoomOut.addEventListener("click", () => {
+  state.zoom = Math.max(0.6, +(state.zoom - 0.25).toFixed(2));
+  applyTransform();
+});
+
+els.btnZoomReset.addEventListener("click", resetZoom);
+
+els.mapViewport.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const delta = e.deltaY < 0 ? 0.15 : -0.15;
+  state.zoom = Math.min(3.5, Math.max(0.6, +(state.zoom + delta).toFixed(2)));
+  applyTransform();
+});
+
+let dragging = false;
+let startX = 0;
+let startY = 0;
+
+els.mapViewport.addEventListener("mousedown", (e) => {
+  dragging = true;
+  startX = e.clientX - state.panX;
+  startY = e.clientY - state.panY;
+  els.mapViewport.classList.add("dragging");
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  state.panX = e.clientX - startX;
+  state.panY = e.clientY - startY;
+  applyTransform();
+});
+
+window.addEventListener("mouseup", () => {
+  dragging = false;
+  els.mapViewport.classList.remove("dragging");
+});
+
+// Touch pan, pinch-to-zoom, and double-tap zoom for mobile devices (iOS/Android/KakaoTalk)
+let touchDragging = false;
+let touchStartX = 0;
+let touchStartY = 0;
+let pinchStartDist = 0;
+let pinchStartZoom = 1;
+let lastTapTime = 0;
+
+function getTouchDist(touches) {
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy);
+}
+
+els.mapViewport.addEventListener(
+  "touchstart",
+  (e) => {
+    els.mapStage.classList.add("interacting");
+    if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTapTime < 280) {
+        e.preventDefault();
+        if (state.zoom > 1.2) {
+          resetZoom();
+        } else {
+          state.zoom = 2.0;
+          applyTransform();
+        }
+        lastTapTime = 0;
+        touchDragging = false;
+        return;
+      }
+      lastTapTime = now;
+      touchDragging = true;
+      touchStartX = e.touches[0].clientX - state.panX;
+      touchStartY = e.touches[0].clientY - state.panY;
+    } else if (e.touches.length === 2) {
+      e.preventDefault();
+      touchDragging = false;
+      pinchStartDist = getTouchDist(e.touches);
+      pinchStartZoom = state.zoom;
+    }
+  },
+  { passive: false }
+);
+
+els.mapViewport.addEventListener(
+  "touchmove",
+  (e) => {
+    if (e.touches.length === 1 && touchDragging) {
+      e.preventDefault();
+      state.panX = e.touches[0].clientX - touchStartX;
+      state.panY = e.touches[0].clientY - touchStartY;
+      applyTransform();
+    } else if (e.touches.length === 2 && pinchStartDist > 0) {
+      e.preventDefault();
+      const dist = getTouchDist(e.touches);
+      const nextZoom = pinchStartZoom * (dist / pinchStartDist);
+      state.zoom = Math.min(4.0, Math.max(0.6, +nextZoom.toFixed(2)));
+      applyTransform();
+    }
+  },
+  { passive: false }
+);
+
+els.mapViewport.addEventListener("touchend", (e) => {
+  if (e.touches.length === 1) {
+    // Transition smoothly from pinch to single-finger pan
+    pinchStartDist = 0;
+    touchDragging = true;
+    touchStartX = e.touches[0].clientX - state.panX;
+    touchStartY = e.touches[0].clientY - state.panY;
+  } else {
+    touchDragging = false;
+    pinchStartDist = 0;
+    els.mapStage.classList.remove("interacting");
+  }
+});
+
+// Auto-poll: 3s while collecting locally, 15s local idle, 60s on public GitHub Pages
+async function pollLoop() {
+  try {
+    await fetchStatus();
+  } catch {
+    // ignore transient network errors
+  }
+  const running =
+    IS_LOCAL_API &&
+    state.collector &&
+    (state.collector.process_running || state.collector.state === "running");
+  const nextMs = IS_LOCAL_API ? (running ? 3000 : 15000) : 60000;
+  setTimeout(pollLoop, nextMs);
+}
+
+pollLoop();
