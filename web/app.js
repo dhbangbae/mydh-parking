@@ -190,7 +190,9 @@ function updateCollectButton() {
 function formatTime(iso) {
   if (!iso) return "-";
   const d = new Date(iso);
-  return d.toLocaleTimeString("ko-KR", { hour12: false });
+  const day = d.getDate();
+  const time = d.toLocaleTimeString("ko-KR", { hour12: false });
+  return `${day}일 ${time}`;
 }
 
 function getZonesByBlockAndBuilding() {
