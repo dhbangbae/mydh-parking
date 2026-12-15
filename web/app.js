@@ -71,7 +71,7 @@ async function fetchStatus() {
       state.collector = null;
     }
   } else {
-    const res = await fetch(`./data/parking_status.json?t=${ts}`);
+    const res = await fetch(`./data/parking_status.json?t=${ts}`, { cache: "no-store" });
     state.data = await res.json();
     state.collector = null;
   }
@@ -170,12 +170,12 @@ async function handleActionButton() {
 function updateCollectButton() {
   const updatedText = `마지막 업데이트: ${formatTime(state.data?.updated_at)}`;
   if (!IS_LOCAL_API) {
-    els.btnCollect.disabled = false;
-    els.btnCollect.textContent = "↻ 최신 현황 새로고침";
+    els.btnCollect.style.display = "none";
     els.collectorBanner.textContent = updatedText;
     return;
   }
 
+  els.btnCollect.style.display = "";
   const running =
     state.collector && (state.collector.process_running || state.collector.state === "running");
   els.btnCollect.disabled = !!running;
@@ -600,7 +600,7 @@ els.mapViewport.addEventListener("touchend", (e) => {
   }
 });
 
-// Auto-poll: 3s while collecting locally, 15s local idle, 60s on public GitHub Pages
+// Auto-poll: 3s while collecting locally, 15s local idle, 20s on public GitHub Pages
 async function pollLoop() {
   try {
     await fetchStatus();
@@ -611,8 +611,15 @@ async function pollLoop() {
     IS_LOCAL_API &&
     state.collector &&
     (state.collector.process_running || state.collector.state === "running");
-  const nextMs = IS_LOCAL_API ? (running ? 3000 : 15000) : 60000;
+  const nextMs = IS_LOCAL_API ? (running ? 3000 : 15000) : 20000;
   setTimeout(pollLoop, nextMs);
 }
+
+// Immediately fetch latest data when user returns to the tab or unlocks phone
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    fetchStatus().catch(() => {});
+  }
+});
 
 pollLoop();

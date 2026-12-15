@@ -704,12 +704,12 @@ body {
   }
   .kpi-strip {
     width: 100%;
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
     gap: 8px;
     align-items: stretch;
   }
   .kpi-card {
+    flex: 1;
     min-width: 0;
     padding: 7px 12px;
   }
