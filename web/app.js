@@ -352,8 +352,9 @@ function renderViewer() {
   const zone = state.data.zones.find((z) => z.id === state.selectedZoneId);
   if (!zone) return;
 
-  const bSuffix = zone.buildings_label ? ` · ${zone.buildings_label}` : "";
-  els.currentZoneTitle.textContent = `${zone.id}${bSuffix} (${zone.floor})`;
+  els.currentZoneTitle.textContent = zone.buildings_label
+    ? `${zone.buildings_label} (${zone.floor})`
+    : `${zone.id} (${zone.floor})`;
 
   const mapUrl = resolveMapUrl(zone);
   if (!zone.has_capture || !mapUrl) {
