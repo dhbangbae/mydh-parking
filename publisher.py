@@ -61,10 +61,17 @@ def build_static_site() -> Path:
     (DIST_DIR / "data").mkdir(parents=True, exist_ok=True)
     (DIST_DIR / "maps").mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy web UI assets (HTML, CSS, JS, logos/images)
+    # 1. Copy web UI assets (HTML, CSS, JS, logos/images) with automatic cache-busting query strings
+    version_tag = datetime.now(KST).strftime("%Y%m%d%H%M%S")
     for src in WEB_DIR.iterdir():
         if src.is_file():
-            shutil.copy2(src, DIST_DIR / src.name)
+            if src.name == "index.html":
+                html = src.read_text(encoding="utf-8")
+                html = html.replace('href="./styles.css"', f'href="./styles.css?v={version_tag}"')
+                html = html.replace('src="./app.js"', f'src="./app.js?v={version_tag}"')
+                (DIST_DIR / src.name).write_text(html, encoding="utf-8")
+            else:
+                shutil.copy2(src, DIST_DIR / src.name)
 
     # Disable Jekyll processing on GitHub Pages for faster, cleaner deploys
     (DIST_DIR / ".nojekyll").write_text("", encoding="utf-8")
