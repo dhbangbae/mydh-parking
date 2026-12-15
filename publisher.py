@@ -65,9 +65,10 @@ def build_static_site() -> Path:
     version_tag = datetime.now(KST).strftime("%Y%m%d%H%M%S")
     for src in WEB_DIR.iterdir():
         if src.is_file():
-            if src.name == "index.html":
+            if src.suffix == ".html":
                 html = src.read_text(encoding="utf-8")
                 html = html.replace('href="./styles.css"', f'href="./styles.css?v={version_tag}"')
+                html = html.replace('src="./stats-config.js"', f'src="./stats-config.js?v={version_tag}"')
                 html = html.replace('src="./app.js"', f'src="./app.js?v={version_tag}"')
                 (DIST_DIR / src.name).write_text(html, encoding="utf-8")
             else:

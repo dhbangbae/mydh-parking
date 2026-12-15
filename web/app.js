@@ -1,6 +1,43 @@
 const IS_LOCAL_API =
   window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
 const SAVED_BUILDING_KEY = "dh_bangbae_default_building";
+const VISITOR_ID_KEY = "dh_bangbae_visitor_id";
+
+function getVisitorId() {
+  let vid = localStorage.getItem(VISITOR_ID_KEY);
+  if (!vid) {
+    vid =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(VISITOR_ID_KEY, vid);
+  }
+  return vid;
+}
+
+function sendStatEvent(eventName, building = "ALL", zoneId = "") {
+  const endpoint = (window.STATS_ENDPOINT || "").trim();
+  if (!endpoint || IS_LOCAL_API) return;
+  const device = window.innerWidth <= 900 ? "mobile" : "desktop";
+  const payload = JSON.stringify({
+    visitor_id: getVisitorId(),
+    event: eventName,
+    building: building || "ALL",
+    zone_id: zoneId || "",
+    device,
+  });
+  try {
+    fetch(endpoint, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: payload,
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // ignore analytics errors
+  }
+}
 
 const state = {
   data: null,
@@ -84,6 +121,7 @@ async function fetchStatus() {
       openWelcomeModal();
     }
     ensureSelectedZoneInFilter();
+    sendStatEvent("visit", saved || "ALL", state.selectedZoneId || "");
   }
 
   if (!state.selectedZoneId && state.data.zones.length > 0) {
@@ -135,6 +173,7 @@ function applySavedBuilding(building) {
   ensureSelectedZoneInFilter();
   closeWelcomeModal();
   renderAll();
+  sendStatEvent("set_home", building, state.selectedZoneId || "");
 }
 
 async function handleActionButton() {
@@ -442,6 +481,9 @@ els.buildingSelect.addEventListener("change", (e) => {
   renderFloorFilters();
   renderZoneList();
   renderViewer();
+  if (state.buildingFilter !== "ALL") {
+    sendStatEvent("building", state.buildingFilter, state.selectedZoneId || "");
+  }
 });
 
 els.btnResetFilter.addEventListener("click", () => {
