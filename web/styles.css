@@ -777,16 +777,23 @@ body {
 
 @media (max-width: 900px) {
   .topbar {
-    padding: 10px 14px 12px;
+    padding: 56px 14px 12px;
     gap: 10px;
   }
   .header-banner {
-    order: -1;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
     width: 100%;
     max-width: none;
     min-width: 0;
     height: 46px;
-    border-radius: 10px;
+    border-radius: 0;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    z-index: 200;
   }
   .header-banner-logo-wrap {
     padding: 6px 16px 6px 12px;
