@@ -125,14 +125,54 @@ def _build_hatch_mask(map_bgr: np.ndarray, hsv: np.ndarray) -> np.ndarray:
     return (chk_sum >= 32).astype(np.uint8)
 
 
+def _is_disabled_in_stall(
+    gray: np.ndarray,
+    hatch_mask: np.ndarray,
+    hatch_near: np.ndarray,
+    rx: int,
+    ry: int,
+    scale: float,
+) -> bool:
+    """
+    Check if a blue dot belongs to a disabled stall by raycasting in 8 directions
+    within the same stall rectangle (stopping at solid gray stall border walls).
+    """
+    mh, mw = gray.shape
+    max_step = max(12, int(round(26 * scale)))
+    dot_r = max(5, int(round(7 * scale)))
+    dirs = (
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (0.707, 0.707),
+        (-0.707, 0.707),
+        (0.707, -0.707),
+        (-0.707, -0.707),
+    )
+    for dx, dy in dirs:
+        for step in range(2, max_step + 1):
+            px = int(round(rx + dx * step))
+            py = int(round(ry + dy * step))
+            if px < 0 or px >= mw - 1 or py < 0 or py >= mh - 1:
+                break
+            if hatch_mask[py, px]:
+                return True
+            if step > dot_r and not hatch_near[py, px] and gray[py, px] < 208:
+                break
+    return False
+
+
 def detect_blue_spots(map_bgr: np.ndarray) -> tuple[list[DetectedSpot], list[DetectedSpot], dict]:
     """
     Detect empty parking spots (blue circular ring-dots) in a cropped map image.
-    Classifies disabled stalls (`kind='disabled'`) via adjacent hatched safety strips.
+    Classifies disabled stalls (`kind='disabled'`) via same-stall hatched safety strips.
     """
     mh, mw = map_bgr.shape[:2]
+    gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
     hatch_mask = _build_hatch_mask(map_bgr, hsv)
+    hatch_near = cv2.dilate(hatch_mask, np.ones((5, 5), np.uint8))
 
     # Blue empty-space dots sit in H=100..135, cleanly separated from teal building blocks (H~94)
     # and gray occupied-stall icons (low saturation S<35).
@@ -145,7 +185,6 @@ def detect_blue_spots(map_bgr: np.ndarray) -> tuple[list[DetectedSpot], list[Det
     max_dim = max(10, int(round(16.0 * scale)))
     min_area = max(6, int(round(28 * scale * scale)))
     max_area = max(35, int(round(160 * scale * scale)))
-    hatch_r = max(10, int(round(24 * scale)))
 
     spots: list[DetectedSpot] = []
 
@@ -165,11 +204,7 @@ def detect_blue_spots(map_bgr: np.ndarray) -> tuple[list[DetectedSpot], list[Det
         icy = min(mh - 1, max(0, int(round(ry))))
         center_b = int(map_bgr[icy, icx, 0])
 
-        hatch_patch = hatch_mask[
-            max(0, icy - hatch_r) : min(mh - 1, icy + hatch_r + 1),
-            max(0, icx - hatch_r) : min(mw - 1, icx + hatch_r + 1),
-        ]
-        kind = "disabled" if bool(hatch_patch.any()) else "regular"
+        kind = "disabled" if _is_disabled_in_stall(gray, hatch_mask, hatch_near, icx, icy, scale) else "regular"
 
         spots.append(
             DetectedSpot(
