@@ -233,7 +233,7 @@ body {
   padding: 14px;
   gap: 12px;
   overflow: hidden;
-  max-height: calc(100vh - 125px);
+  max-height: calc(100vh - 73px);
 }
 
 .block-tabs {
@@ -432,7 +432,7 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: calc(100vh - 125px);
+  height: calc(100vh - 73px);
 }
 
 .viewer-toolbar {
@@ -685,10 +685,10 @@ body {
 }
 
 .bottom-ad-bar {
+  display: none;
   background: #ffffff;
   border-top: 1px solid #cbd5e1;
   padding: 8px 16px;
-  display: flex;
   align-items: center;
   justify-content: center;
 }
@@ -921,6 +921,7 @@ body {
     padding: 8px 14px;
   }
   .bottom-ad-bar {
+    display: flex;
     padding: 10px 14px;
   }
   .bottom-ad-logo {
