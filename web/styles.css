@@ -606,6 +606,10 @@ body {
   cursor: pointer;
 }
 
+.spot-marker.disabled {
+  background: #2563eb;
+}
+
 .empty-state {
   text-align: center;
   max-width: 440px;

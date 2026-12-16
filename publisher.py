@@ -87,7 +87,7 @@ def build_static_site() -> Path:
         z.pop("capture_url", None)
         z.pop("special_spots", None)
         z["spots"] = [
-            {"id": s["id"], "x_pct": s["x_pct"], "y_pct": s["y_pct"]}
+            {"id": s["id"], "x_pct": s["x_pct"], "y_pct": s["y_pct"], "kind": s.get("kind", "regular")}
             for s in z.get("spots", [])
         ]
         if z.get("has_capture"):
