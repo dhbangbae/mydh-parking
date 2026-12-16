@@ -118,7 +118,25 @@ def _run_git(cwd: Path, *args: str) -> None:
         raise RuntimeError(f"git {' '.join(args)} 실패:\n{res.stderr.strip() or res.stdout.strip()}")
 
 
+def sync_latest_web_from_main() -> None:
+    """Pull latest UI/code from origin/main if clean, so another PC never overwrites new UI."""
+    try:
+        res = subprocess.run(
+            ["git", "pull", "--ff-only", "origin", "main"],
+            cwd=str(BASE_DIR),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0 and res.stdout and "Already up to date" not in res.stdout:
+            print(f"[SYNC] 최신 코드 자동 반영 완료:\n{res.stdout.strip()}")
+    except Exception:
+        pass
+
+
 def publish(repo_url: Optional[str] = None, branch: Optional[str] = None, build_only: bool = False) -> None:
+    if not build_only:
+        sync_latest_web_from_main()
     build_static_site()
     if build_only:
         return
