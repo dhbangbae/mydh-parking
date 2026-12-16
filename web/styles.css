@@ -686,31 +686,6 @@ body {
 
 .bottom-ad-bar {
   display: none;
-  background: #ffffff;
-  border-top: 1px solid #cbd5e1;
-  padding: 8px 16px;
-  align-items: center;
-  justify-content: center;
-}
-
-.bottom-ad-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-  transition: opacity 0.15s ease, transform 0.15s ease;
-}
-
-.bottom-ad-link:hover {
-  opacity: 0.88;
-  transform: translateY(-1px);
-}
-
-.bottom-ad-logo {
-  height: 36px;
-  width: auto;
-  max-width: 100%;
-  display: block;
 }
 
 .modal-backdrop {
@@ -921,10 +896,17 @@ body {
     padding: 8px 14px;
   }
   .bottom-ad-bar {
-    display: flex;
-    padding: 10px 14px;
+    display: block;
+    padding: 0;
   }
-  .bottom-ad-logo {
-    height: 32px;
+  .bottom-ad-link {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    height: 46px;
+    background: linear-gradient(135deg, #0c1f3f 0%, #163567 100%);
+    border-top: 1px solid #264270;
+    overflow: hidden;
+    text-decoration: none;
   }
 }
