@@ -22,30 +22,45 @@ const BANNER_MESSAGES = [
   "매매·전월세·교환, 지금 바로 무료 상담",
 ];
 
-function initRandomBanner() {
-  const el = document.getElementById("header-banner-text");
-  if (!el || BANNER_MESSAGES.length === 0) return;
+// 하단 배너(방배센트럴이비인후과) 랜덤 문구 목록
+const BOTTOM_BANNER_MESSAGES = [
+  "방배센트럴이비인후과 3층",
+  "단지 상가 3층 이비인후과",
+  "3층 대학병원급 정밀검사",
+  "어지럼·난청·수면 중점진료",
+  "평일 8시 30분 조기진료",
+  "평일 저녁 7시까지 진료",
+  "토요일 오후 2시까지 진료",
+  "프라이빗 1인 맞춤수액실",
+  "소아·성인 비염·알레르기",
+  "10년+ 전문의 정밀진료",
+];
 
-  let currentIdx = Math.floor(Math.random() * BANNER_MESSAGES.length);
-  el.textContent = BANNER_MESSAGES[currentIdx];
+function startRotatingBanner(elementId, messages, intervalMs = 8000) {
+  const el = document.getElementById(elementId);
+  if (!el || !messages || messages.length === 0) return;
 
-  if (BANNER_MESSAGES.length > 1) {
+  let currentIdx = Math.floor(Math.random() * messages.length);
+  el.textContent = messages[currentIdx];
+
+  if (messages.length > 1) {
     setInterval(() => {
       let nextIdx = currentIdx;
       while (nextIdx === currentIdx) {
-        nextIdx = Math.floor(Math.random() * BANNER_MESSAGES.length);
+        nextIdx = Math.floor(Math.random() * messages.length);
       }
       currentIdx = nextIdx;
       el.style.opacity = "0";
       setTimeout(() => {
-        el.textContent = BANNER_MESSAGES[currentIdx];
+        el.textContent = messages[currentIdx];
         el.style.opacity = "1";
       }, 220);
-    }, 8000);
+    }, intervalMs);
   }
 }
 
-initRandomBanner();
+startRotatingBanner("header-banner-text", BANNER_MESSAGES);
+startRotatingBanner("bottom-banner-text", BOTTOM_BANNER_MESSAGES);
 
 function getVisitorId() {
   let vid = localStorage.getItem(VISITOR_ID_KEY);
