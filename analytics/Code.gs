@@ -8,7 +8,6 @@
  *    (새 버전으로 배포해야 기존 웹 앱 URL 그대로 새 코드가 적용됩니다!)
  */
 
-const ADMIN_KEY = "dhbangbae2026"; // <-- 기존에 설정하신 비밀번호로 맞춰 주세요!
 const SHEET_NAME = "logs";
 
 // 통계를 제외할 본인/관리자 IP가 있다면 여기에 추가하세요 (예: ["1.2.3.4"])
@@ -118,14 +117,11 @@ function doPost(e) {
 }
 
 /**
- * 관리자 전용 통계 조회 (ADMIN_KEY 일치 시에만 데이터 반환)
+ * 통계 조회 (stat.html 전용)
  * 동일 IP(없으면 visitor_id)는 하루 1회 방문으로 중복 제거하여 집계
  */
 function doGet(e) {
   const params = e && e.parameter ? e.parameter : {};
-  if (params.key !== ADMIN_KEY) {
-    return jsonOutput_({ ok: false, error: "unauthorized" });
-  }
 
   const daysParam = parseInt(params.days || "30", 10);
   const sheet = getOrCreateSheet_();

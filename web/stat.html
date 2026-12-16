@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>디에이치방배 주차현황 — 관리자 통계</title>
+  <title>디에이치방배 주차현황 — 접속 통계</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -30,51 +30,6 @@
       margin: 0 auto;
       padding: 20px 16px 48px;
     }
-    .hidden { display: none !important; }
-
-    /* Login Card */
-    .login-shell {
-      min-height: 85vh;
-      display: grid;
-      place-items: center;
-    }
-    .login-card {
-      width: 100%;
-      max-width: 390px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 28px 24px;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-    }
-    .login-icon { font-size: 34px; margin-bottom: 10px; }
-    .login-card h1 { font-size: 19px; font-weight: 800; margin-bottom: 6px; }
-    .login-card p { font-size: 13px; color: var(--muted); line-height: 1.5; margin-bottom: 18px; }
-    .login-input {
-      width: 100%;
-      background: var(--bg);
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px 14px;
-      font-size: 15px;
-      margin-bottom: 12px;
-      outline: none;
-    }
-    .login-input:focus { border-color: var(--accent); }
-    .btn {
-      background: var(--accent);
-      color: #052e16;
-      border: none;
-      border-radius: 10px;
-      padding: 11px 16px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .btn:hover { filter: brightness(1.08); }
-    .btn.full { width: 100%; }
     .btn-ghost {
       background: var(--bg);
       color: var(--muted);
@@ -91,14 +46,16 @@
       color: var(--accent);
       border-color: var(--accent);
     }
-    .error-msg {
-      color: var(--danger);
-      font-size: 12px;
-      margin-top: 10px;
-      min-height: 16px;
+    .error-banner {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
     }
-
-    /* Dashboard Header */
     .header {
       display: flex;
       align-items: center;
@@ -115,8 +72,6 @@
       gap: 6px;
       flex-wrap: wrap;
     }
-
-    /* KPI Grid */
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(5, 1fr);
@@ -134,8 +89,6 @@
     .kpi-val.accent { color: var(--accent); }
     .kpi-val.blue { color: var(--blue); }
     .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
-
-    /* Cards */
     .grid-2 {
       display: grid;
       grid-template-columns: 1.15fr 1fr;
@@ -157,8 +110,6 @@
       flex-wrap: wrap;
     }
     .card-title { font-size: 15px; font-weight: 700; }
-
-    /* Building Table */
     .b-list {
       display: flex;
       flex-direction: column;
@@ -194,8 +145,6 @@
       white-space: nowrap;
     }
     .b-nums strong { color: var(--text); }
-
-    /* Daily & Hourly Charts */
     .chart-scroll {
       overflow-x: auto;
       padding-bottom: 4px;
@@ -236,7 +185,6 @@
       text-align: center;
       padding: 36px 12px;
     }
-
     @media (max-width: 860px) {
       .kpi-grid { grid-template-columns: repeat(2, 1fr); }
       .grid-2 { grid-template-columns: 1fr; }
@@ -245,91 +193,77 @@
 </head>
 <body>
   <div class="wrap">
-    <!-- 관리자 비밀번호 잠금 화면 -->
-    <div id="login-view" class="login-shell">
-      <div class="login-card">
-        <div class="login-icon">🔒</div>
-        <h1>관리자 접속 통계</h1>
-        <p id="login-desc">디에이치방배 주차현황 방문자·동별 통계 페이지입니다.<br />관리자 비밀번호를 입력해 주세요.</p>
-        <input id="pin-input" class="login-input" type="password" placeholder="관리자 비밀번호 입력" autocomplete="current-password" />
-        <button id="btn-login" class="btn full" type="button">통계 보기</button>
-        <div id="login-error" class="error-msg"></div>
+    <div id="error-banner" class="error-banner"></div>
+
+    <div class="header">
+      <div>
+        <h1>📊 디에이치방배 주차현황 접속 통계</h1>
+        <div id="generated-at" class="sub">불러오는 중...</div>
+      </div>
+      <div class="header-actions">
+        <button class="btn-ghost period-btn" data-days="7" type="button">최근 7일</button>
+        <button class="btn-ghost period-btn active" data-days="30" type="button">최근 30일</button>
+        <button class="btn-ghost period-btn" data-days="3650" type="button">전체</button>
+        <button id="btn-refresh" class="btn-ghost" type="button">↻ 새로고침</button>
       </div>
     </div>
 
-    <!-- 통계 대시보드 본문 -->
-    <div id="dash-view" class="hidden">
-      <div class="header">
-        <div>
-          <h1>📊 디에이치방배 주차현황 접속 통계</h1>
-          <div id="generated-at" class="sub">불러오는 중...</div>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">오늘 순 방문자</div>
+        <div id="k-today-uv" class="kpi-val accent">-</div>
+        <div id="k-today-pv" class="kpi-sub">접속 -회</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">기간 순 방문자</div>
+        <div id="k-total-uv" class="kpi-val blue">-</div>
+        <div id="k-total-pv" class="kpi-sub">총 접속 -회</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">이용 동 수</div>
+        <div id="k-bldg-cnt" class="kpi-val">-</div>
+        <div class="kpi-sub">전체 29개동 중</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">모바일 비율</div>
+        <div id="k-mobile-pct" class="kpi-val">-</div>
+        <div id="k-device-sub" class="kpi-sub">모바일 - / PC -</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">최다 이용 동</div>
+        <div id="k-top-bldg" class="kpi-val accent">-</div>
+        <div id="k-top-bldg-sub" class="kpi-sub">-</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">🏢 동별 이용자 현황 (101동~129동)</span>
+          <div style="display:flex;gap:6px;">
+            <button id="sort-popular" class="btn-ghost active" type="button">인기순</button>
+            <button id="sort-number" class="btn-ghost" type="button">동 번호순</button>
+          </div>
         </div>
-        <div class="header-actions">
-          <button class="btn-ghost period-btn" data-days="7" type="button">최근 7일</button>
-          <button class="btn-ghost period-btn active" data-days="30" type="button">최근 30일</button>
-          <button class="btn-ghost period-btn" data-days="3650" type="button">전체</button>
-          <button id="btn-refresh" class="btn-ghost" type="button">↻ 새로고침</button>
-          <button id="btn-logout" class="btn-ghost" type="button">잠금</button>
-        </div>
+        <div id="bldg-list" class="b-list"></div>
       </div>
 
-      <div class="kpi-grid">
-        <div class="kpi">
-          <div class="kpi-label">오늘 순 방문자</div>
-          <div id="k-today-uv" class="kpi-val accent">-</div>
-          <div id="k-today-pv" class="kpi-sub">접속 -회</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">기간 순 방문자</div>
-          <div id="k-total-uv" class="kpi-val blue">-</div>
-          <div id="k-total-pv" class="kpi-sub">총 접속 -회</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">이용 동 수</div>
-          <div id="k-bldg-cnt" class="kpi-val">-</div>
-          <div class="kpi-sub">전체 29개동 중</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">모바일 비율</div>
-          <div id="k-mobile-pct" class="kpi-val">-</div>
-          <div id="k-device-sub" class="kpi-sub">모바일 - / PC -</div>
-        </div>
-        <div class="kpi">
-          <div class="kpi-label">최다 이용 동</div>
-          <div id="k-top-bldg" class="kpi-val accent">-</div>
-          <div id="k-top-bldg-sub" class="kpi-sub">-</div>
-        </div>
-      </div>
-
-      <div class="grid-2">
+      <div style="display:flex;flex-direction:column;gap:14px;">
         <div class="card">
           <div class="card-head">
-            <span class="card-title">🏢 동별 이용자 현황 (101동~129동)</span>
-            <div style="display:flex;gap:6px;">
-              <button id="sort-popular" class="btn-ghost active" type="button">인기순</button>
-              <button id="sort-number" class="btn-ghost" type="button">동 번호순</button>
-            </div>
+            <span class="card-title">📅 일별 순 방문자 추이</span>
           </div>
-          <div id="bldg-list" class="b-list"></div>
+          <div class="chart-scroll">
+            <div id="daily-chart" class="v-chart"></div>
+          </div>
         </div>
 
-        <div style="display:flex;flex-direction:column;gap:14px;">
-          <div class="card">
-            <div class="card-head">
-              <span class="card-title">📅 일별 순 방문자 추이</span>
-            </div>
-            <div class="chart-scroll">
-              <div id="daily-chart" class="v-chart"></div>
-            </div>
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">🕒 시간대별 접속 분포 (00~23시)</span>
           </div>
-
-          <div class="card">
-            <div class="card-head">
-              <span class="card-title">🕒 시간대별 접속 분포 (00~23시)</span>
-            </div>
-            <div class="chart-scroll">
-              <div id="hourly-chart" class="v-chart"></div>
-            </div>
+          <div class="chart-scroll">
+            <div id="hourly-chart" class="v-chart"></div>
           </div>
         </div>
       </div>
@@ -338,51 +272,51 @@
 
   <script src="./stats-config.js"></script>
   <script>
-    const SESSION_KEY = "dh_admin_stats_pin";
     const state = {
-      pin: sessionStorage.getItem(SESSION_KEY) || "",
       days: 30,
-      sortMode: "popular", // "popular" | "number"
+      sortMode: "popular",
       data: null,
     };
 
     const $ = (id) => document.getElementById(id);
 
-    async function loadStats(pin) {
+    function showError(msg) {
+      const box = $("error-banner");
+      if (!msg) {
+        box.style.display = "none";
+        box.textContent = "";
+      } else {
+        box.style.display = "block";
+        box.textContent = msg;
+      }
+    }
+
+    async function loadStats() {
       const endpoint = (window.STATS_ENDPOINT || "").trim();
       if (!endpoint) {
-        $("login-error").textContent =
-          "아직 web/stats-config.js에 Google Apps Script 웹 앱 URL이 설정되지 않았습니다.";
-        return false;
+        showError("web/stats-config.js에 Google Apps Script 웹 앱 URL이 설정되지 않았습니다.");
+        return;
       }
 
-      $("btn-login").disabled = true;
-      $("btn-login").textContent = "확인 중...";
-      $("login-error").textContent = "";
+      $("btn-refresh").disabled = true;
+      $("btn-refresh").textContent = "불러오는 중...";
+      showError("");
 
       try {
-        const url = `${endpoint}?key=${encodeURIComponent(pin)}&days=${state.days}&t=${Date.now()}`;
+        const url = `${endpoint}?days=${state.days}&t=${Date.now()}`;
         const res = await fetch(url);
         const json = await res.json();
         if (!json.ok) {
-          $("login-error").textContent =
-            json.error === "unauthorized" ? "비밀번호가 일치하지 않습니다." : `오류: ${json.error}`;
-          sessionStorage.removeItem(SESSION_KEY);
-          return false;
+          showError(`통계 오류: ${json.error || "알 수 없는 오류"} (Code.gs 새 버전 배포 필요)`);
+          return;
         }
-        state.pin = pin;
         state.data = json;
-        sessionStorage.setItem(SESSION_KEY, pin);
-        $("login-view").classList.add("hidden");
-        $("dash-view").classList.remove("hidden");
         renderDashboard();
-        return true;
       } catch (err) {
-        $("login-error").textContent = "통계 서버 연결 실패: Apps Script 배포 권한을 확인해 주세요.";
-        return false;
+        showError("통계 서버 연결 실패: Apps Script 배포 권한을 확인해 주세요.");
       } finally {
-        $("btn-login").disabled = false;
-        $("btn-login").textContent = "통계 보기";
+        $("btn-refresh").disabled = false;
+        $("btn-refresh").textContent = "↻ 새로고침";
       }
     }
 
@@ -391,7 +325,7 @@
       if (!d) return;
       const s = d.summary;
 
-      $("generated-at").textContent = `기준 시각: ${d.generated_at} KST (오늘: ${d.today})`;
+      $("generated-at").textContent = `기준 시각: ${d.generated_at} KST (오늘: ${d.today} · 동일 IP 중복 제거)`;
       $("k-today-uv").textContent = `${s.today_unique_visitors}명`;
       $("k-today-pv").textContent = `오늘 접속 ${s.today_visits}회`;
       $("k-total-uv").textContent = `${s.total_unique_visitors}명`;
@@ -487,37 +421,16 @@
         .join("");
     }
 
-    $("btn-login").addEventListener("click", () => {
-      const pin = $("pin-input").value.trim();
-      if (!pin) {
-        $("pin-input").focus();
-        return;
-      }
-      loadStats(pin);
-    });
-
-    $("pin-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") $("btn-login").click();
-    });
-
     document.querySelectorAll(".period-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
         state.days = parseInt(btn.dataset.days, 10);
-        loadStats(state.pin);
+        loadStats();
       });
     });
 
-    $("btn-refresh").addEventListener("click", () => loadStats(state.pin));
-
-    $("btn-logout").addEventListener("click", () => {
-      sessionStorage.removeItem(SESSION_KEY);
-      state.pin = "";
-      $("pin-input").value = "";
-      $("dash-view").classList.add("hidden");
-      $("login-view").classList.remove("hidden");
-    });
+    $("btn-refresh").addEventListener("click", loadStats);
 
     $("sort-popular").addEventListener("click", () => {
       state.sortMode = "popular";
@@ -533,9 +446,7 @@
       renderBuildings();
     });
 
-    if (state.pin) {
-      loadStats(state.pin);
-    }
+    loadStats();
   </script>
 </body>
 </html>
