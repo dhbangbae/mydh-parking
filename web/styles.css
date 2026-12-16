@@ -233,7 +233,7 @@ body {
   padding: 14px;
   gap: 12px;
   overflow: hidden;
-  max-height: calc(100vh - 73px);
+  max-height: calc(100vh - 125px);
 }
 
 .block-tabs {
@@ -432,7 +432,7 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: calc(100vh - 73px);
+  height: calc(100vh - 125px);
 }
 
 .viewer-toolbar {
@@ -684,6 +684,35 @@ body {
   background: var(--amber);
 }
 
+.bottom-ad-bar {
+  background: #ffffff;
+  border-top: 1px solid #cbd5e1;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bottom-ad-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.bottom-ad-link:hover {
+  opacity: 0.88;
+  transform: translateY(-1px);
+}
+
+.bottom-ad-logo {
+  height: 36px;
+  width: auto;
+  max-width: 100%;
+  display: block;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -890,5 +919,11 @@ body {
     align-items: flex-start;
     gap: 4px;
     padding: 8px 14px;
+  }
+  .bottom-ad-bar {
+    padding: 10px 14px;
+  }
+  .bottom-ad-logo {
+    height: 32px;
   }
 }
