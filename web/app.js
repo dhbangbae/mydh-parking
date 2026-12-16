@@ -3,6 +3,40 @@ const IS_LOCAL_API =
 const SAVED_BUILDING_KEY = "dh_bangbae_default_building";
 const VISITOR_ID_KEY = "dh_bangbae_visitor_id";
 
+// 배너 랜덤 문구 목록 (원하시는 문구를 자유롭게 추가/수정하실 수 있습니다)
+const BANNER_MESSAGES = [
+  "절세를 위한 교환 상담 상시 가능",
+  "디에이치방배 매매 · 전세 · 월세 전문",
+  "서울법대 공인중개사사무소 | 02-523-6800",
+  "디에이치방배 상가 132호 · 맞춤 매물 상담",
+  "입주 · 세무 · 법률 원스톱 중개 상담",
+];
+
+function initRandomBanner() {
+  const el = document.getElementById("header-banner-text");
+  if (!el || BANNER_MESSAGES.length === 0) return;
+
+  let currentIdx = Math.floor(Math.random() * BANNER_MESSAGES.length);
+  el.textContent = BANNER_MESSAGES[currentIdx];
+
+  if (BANNER_MESSAGES.length > 1) {
+    setInterval(() => {
+      let nextIdx = currentIdx;
+      while (nextIdx === currentIdx) {
+        nextIdx = Math.floor(Math.random() * BANNER_MESSAGES.length);
+      }
+      currentIdx = nextIdx;
+      el.style.opacity = "0";
+      setTimeout(() => {
+        el.textContent = BANNER_MESSAGES[currentIdx];
+        el.style.opacity = "1";
+      }, 220);
+    }, 8000);
+  }
+}
+
+initRandomBanner();
+
 function getVisitorId() {
   let vid = localStorage.getItem(VISITOR_ID_KEY);
   if (!vid) {
