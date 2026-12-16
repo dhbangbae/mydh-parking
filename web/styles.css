@@ -780,6 +780,9 @@ body {
 }
 
 @media (max-width: 900px) {
+  body {
+    padding-bottom: 52px;
+  }
   .topbar {
     padding: 56px 14px 12px;
     gap: 10px;
@@ -897,6 +900,11 @@ body {
   }
   .bottom-ad-bar {
     display: block;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 200;
     padding: 0;
   }
   .bottom-ad-link {
