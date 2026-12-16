@@ -1,20 +1,18 @@
 /**
  * 디에이치방배 주차 현황 — 방문자 및 동별 통계 백엔드 (Google Apps Script)
  *
- * [설치 방법 — 2분 완료]
- * 1. 구글 드라이브에서 새 스프레드시트 생성 (이름 예: 디에이치방배_주차통계)
- * 2. 상단 메뉴: 확장 프로그램 -> Apps Script 클릭
- * 3. 기본 코드를 모두 지우고 이 파일 내용을 그대로 붙여넣기
- * 4. 아래 ADMIN_KEY 값을 본인만 아는 비밀번호로 변경 후 저장(Ctrl+S)
- * 5. 우측 상단 [배포] -> [새 배포] -> 유형: [웹 앱]
- *    - 다음 사용자 권한으로 실행: 나
- *    - 액세스 권한이 있는 사용자: 모든 사용자
- *    -> [배포] 클릭 후 권한 승인 -> 생성된 웹 앱 URL 복사
- * 6. 프로젝트의 web/stats-config.js 파일에 복사한 URL을 붙여넣고 배포!
+ * [업데이트 반영 방법]
+ * 1. 구글 시트 -> 확장 프로그램 -> Apps Script 열기
+ * 2. 기존 코드를 모두 지우고 이 파일 전체 내용을 붙여넣고 저장(Ctrl+S)
+ * 3. 우측 상단 [배포] -> [배포 관리] -> 연필 아이콘(수정) -> 버전: [새 버전] -> [배포] 클릭
+ *    (새 버전으로 배포해야 기존 웹 앱 URL 그대로 새 코드가 적용됩니다!)
  */
 
-const ADMIN_KEY = "dhbangbae2026"; // <-- 본인만 아는 비밀번호로 변경하세요!
+const ADMIN_KEY = "dhbangbae2026"; // <-- 기존에 설정하신 비밀번호로 맞춰 주세요!
 const SHEET_NAME = "logs";
+
+// 통계를 제외할 본인/관리자 IP가 있다면 여기에 추가하세요 (예: ["1.2.3.4"])
+const EXCLUDED_IPS = [];
 
 function getOrCreateSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -30,6 +28,7 @@ function getOrCreateSheet_() {
       "building",
       "zone_id",
       "device",
+      "client_ip",
     ]);
     sheet.setFrozenRows(1);
   }
@@ -42,13 +41,44 @@ function jsonOutput_(obj) {
   );
 }
 
+function normalizeDateCell_(val) {
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, "Asia/Seoul", "yyyy-MM-dd");
+  }
+  const s = String(val || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    return s.slice(0, 10);
+  }
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, "Asia/Seoul", "yyyy-MM-dd");
+  }
+  return s.slice(0, 10);
+}
+
+function normalizeHourCell_(val) {
+  if (val instanceof Date) {
+    return Utilities.formatDate(val, "Asia/Seoul", "HH");
+  }
+  const n = parseInt(String(val || "0"), 10);
+  if (!isNaN(n) && n >= 0 && n <= 23) {
+    return String(n).padStart(2, "0");
+  }
+  return "00";
+}
+
 /**
  * 방문자 로그 기록 (공개 쓰기 전용 — 외부에 어떤 데이터도 반환하지 않음)
  */
 function doPost(e) {
   try {
-    const raw = (e && e.postData && e.postData.contents) ? e.postData.contents : "{}";
+    const raw = e && e.postData && e.postData.contents ? e.postData.contents : "{}";
     const data = JSON.parse(raw);
+
+    const clientIp = String(data.client_ip || "").trim().slice(0, 64);
+    if (clientIp && EXCLUDED_IPS.indexOf(clientIp) !== -1) {
+      return jsonOutput_({ ok: true, skipped: "excluded_ip" });
+    }
 
     const now = new Date();
     const dateKst = Utilities.formatDate(now, "Asia/Seoul", "yyyy-MM-dd");
@@ -65,7 +95,18 @@ function doPost(e) {
     lock.waitLock(5000);
     try {
       const sheet = getOrCreateSheet_();
-      sheet.appendRow([tsKst, dateKst, hourKst, visitorId, eventName, building, zoneId, device]);
+      // 선행 작은따옴표(')를 붙여 시트가 날짜/숫자로 자동 변환하지 못하게 문자열 그대로 저장
+      sheet.appendRow([
+        "'" + tsKst,
+        "'" + dateKst,
+        "'" + hourKst,
+        visitorId,
+        eventName,
+        building,
+        zoneId,
+        device,
+        clientIp,
+      ]);
     } finally {
       lock.releaseLock();
     }
@@ -78,10 +119,10 @@ function doPost(e) {
 
 /**
  * 관리자 전용 통계 조회 (ADMIN_KEY 일치 시에만 데이터 반환)
- * 예: GET <WEB_APP_URL>?key=비밀번호&days=30
+ * 동일 IP(없으면 visitor_id)는 하루 1회 방문으로 중복 제거하여 집계
  */
 function doGet(e) {
-  const params = (e && e.parameter) ? e.parameter : {};
+  const params = e && e.parameter ? e.parameter : {};
   if (params.key !== ADMIN_KEY) {
     return jsonOutput_({ ok: false, error: "unauthorized" });
   }
@@ -89,6 +130,7 @@ function doGet(e) {
   const daysParam = parseInt(params.days || "30", 10);
   const sheet = getOrCreateSheet_();
   const lastRow = sheet.getLastRow();
+  const lastCol = Math.max(8, sheet.getLastColumn());
 
   const now = new Date();
   const todayKst = Utilities.formatDate(now, "Asia/Seoul", "yyyy-MM-dd");
@@ -101,6 +143,7 @@ function doGet(e) {
 
   const totalVisitors = {};
   const todayVisitors = {};
+  const seenVisitPerDay = {}; // "date|visitorKey" -> true (동일 IP 하루 중복 제거)
   let totalVisits = 0;
   let todayVisits = 0;
 
@@ -114,41 +157,50 @@ function doGet(e) {
   const deviceMap = { mobile: 0, desktop: 0 };
 
   if (lastRow > 1) {
-    const rows = sheet.getRange(2, 1, lastRow - 1, 8).getValues();
+    const rows = sheet.getRange(2, 1, lastRow - 1, lastCol).getValues();
     for (let i = 0; i < rows.length; i++) {
-      const dateStr = String(rows[i][1] || "").slice(0, 10);
-      const hourStr = String(rows[i][2] || "00").padStart(2, "0");
+      const dateStr = normalizeDateCell_(rows[i][1]);
+      const hourStr = normalizeHourCell_(rows[i][2]);
       const visitorId = String(rows[i][3] || "anon");
       const eventName = String(rows[i][4] || "visit");
       const building = String(rows[i][5] || "ALL");
       const device = String(rows[i][7] || "desktop");
+      const clientIp = lastCol >= 9 ? String(rows[i][8] || "").trim() : "";
 
+      if (clientIp && EXCLUDED_IPS.indexOf(clientIp) !== -1) continue;
       if (cutoffDate && dateStr < cutoffDate) continue;
 
+      // 동일 IP가 있으면 IP를 기준으로 중복 제거, 없으면 visitor_id 사용
+      const visitorKey = clientIp ? "ip:" + clientIp : "id:" + visitorId;
+
       if (eventName === "visit") {
-        totalVisits++;
-        totalVisitors[visitorId] = true;
+        const dayKey = dateStr + "|" + visitorKey;
+        if (!seenVisitPerDay[dayKey]) {
+          seenVisitPerDay[dayKey] = true;
+          totalVisits++;
+          totalVisitors[visitorKey] = true;
 
-        if (!dailyMap[dateStr]) {
-          dailyMap[dateStr] = { visits: 0, visitors: {} };
-        }
-        dailyMap[dateStr].visits++;
-        dailyMap[dateStr].visitors[visitorId] = true;
+          if (!dailyMap[dateStr]) {
+            dailyMap[dateStr] = { visits: 0, visitors: {} };
+          }
+          dailyMap[dateStr].visits++;
+          dailyMap[dateStr].visitors[visitorKey] = true;
 
-        if (hourlyMap[hourStr] !== undefined) {
-          hourlyMap[hourStr]++;
-        }
+          if (hourlyMap[hourStr] !== undefined) {
+            hourlyMap[hourStr]++;
+          }
 
-        if (device === "mobile") deviceMap.mobile++;
-        else deviceMap.desktop++;
+          if (device === "mobile") deviceMap.mobile++;
+          else deviceMap.desktop++;
 
-        if (dateStr === todayKst) {
-          todayVisits++;
-          todayVisitors[visitorId] = true;
+          if (dateStr === todayKst) {
+            todayVisits++;
+            todayVisitors[visitorKey] = true;
+          }
         }
       }
 
-      // 동별 통계: 특정 동(101동~129동)이 기록된 모든 이벤트 집계
+      // 동별 통계: 특정 동(101동~129동)이 기록된 이벤트 집계 (순 이용자는 동일 IP 중복 제거)
       if (building && building !== "ALL" && building.endsWith("동")) {
         if (!buildingMap[building]) {
           buildingMap[building] = {
@@ -160,10 +212,10 @@ function doGet(e) {
         }
         const b = buildingMap[building];
         b.views++;
-        b.visitors[visitorId] = true;
+        b.visitors[visitorKey] = true;
         if (dateStr === todayKst) {
           b.todayViews++;
-          b.todayVisitors[visitorId] = true;
+          b.todayVisitors[visitorKey] = true;
         }
       }
     }

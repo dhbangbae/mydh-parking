@@ -72,12 +72,33 @@ function getVisitorId() {
   return vid;
 }
 
-function sendStatEvent(eventName, building = "ALL", zoneId = "") {
+const CLIENT_IP_KEY = "dh_bangbae_client_ip";
+
+async function getClientIp() {
+  const cached = sessionStorage.getItem(CLIENT_IP_KEY);
+  if (cached !== null) return cached;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const res = await fetch("https://api64.ipify.org?format=json", { signal: controller.signal });
+    clearTimeout(timer);
+    const data = await res.json();
+    const ip = String(data.ip || "").trim();
+    sessionStorage.setItem(CLIENT_IP_KEY, ip);
+    return ip;
+  } catch {
+    return "";
+  }
+}
+
+async function sendStatEvent(eventName, building = "ALL", zoneId = "") {
   const endpoint = (window.STATS_ENDPOINT || "").trim();
   if (!endpoint || IS_LOCAL_API) return;
   const device = window.innerWidth <= 900 ? "mobile" : "desktop";
+  const clientIp = await getClientIp();
   const payload = JSON.stringify({
     visitor_id: getVisitorId(),
+    client_ip: clientIp,
     event: eventName,
     building: building || "ALL",
     zone_id: zoneId || "",
