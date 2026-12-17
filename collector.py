@@ -283,6 +283,45 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
     return None
 
 
+def reselect_zone_after_reenter(
+    adb: str,
+    device: str,
+    dropdown_xy: tuple[int, int],
+    target_zid: str,
+    load_wait: float,
+) -> bool:
+    """
+    When a zone shows 0 empty spots, press Back (iv_back) -> Expand (iv_zoom) to re-enter
+    '전체 주차장 현황', then scroll the dropdown back to `target_zid` and select it.
+    """
+    print(f"     [BACK & RE-ENTER] {target_zid} 0자리 감지 -> 뒤로가기 후 재진입하여 다시 검색...")
+    rec_root = recover_to_parking_overview(adb, device, force_reenter=True)
+    if rec_root is None:
+        return False
+
+    r = open_dropdown(adb, device, dropdown_xy)
+    for _ in range(15):
+        items = get_dropdown_items(r)
+        for zid, bnd, is_selected in items:
+            if zid == target_zid:
+                if is_selected:
+                    adb_run(adb, device, "shell", "input", "keyevent", "4")
+                    time.sleep(0.35)
+                    tap(adb, device, 988, 138)
+                else:
+                    cx, cy = (bnd[0] + bnd[2]) // 2, (bnd[1] + bnd[3]) // 2
+                    tap(adb, device, cx, cy)
+                time.sleep(load_wait)
+                return True
+        prev_vis = [z for z, _, _ in items]
+        swipe(adb, device, 540, 1780, 540, 1220, 260)
+        time.sleep(0.32)
+        r = dump_ui_xml(adb, device)
+        if [z for z, _, _ in get_dropdown_items(r)] == prev_vis:
+            break
+    return False
+
+
 def collect_once(
     adb: str,
     device: str,
@@ -370,21 +409,15 @@ def collect_once(
                     tap(adb, device, cx, cy)
                     time.sleep(load_wait)
 
-                # Capture with 0-spot protection (and fast single-pass analysis)
+                # Capture with 0-spot protection: if 0 spots, go Back -> Expand -> re-select & retry
                 tmp_cap = CAPTURES_DIR / f"_tmp_{zid}.png"
-                entry = None
-                for cap_try in range(1, 4):
-                    capture_png(adb, device, tmp_cap)
-                    test_entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=True)
-                    if test_entry is not None and test_entry["empty_count"] > 0:
-                        entry = test_entry
-                        break
-                    if cap_try < 3:
-                        print(f"     [RETRY {cap_try}/2] {zid} 빈자리 0 감지 -> 앱 새로고침 후 재캡처...")
-                        tap(adb, device, 988, 138)
-                        time.sleep(2.0)
-                    else:
-                        entry = test_entry
+                capture_png(adb, device, tmp_cap)
+                entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=True)
+
+                if entry is not None and entry["empty_count"] == 0:
+                    if reselect_zone_after_reenter(adb, device, dropdown_xy, zid, load_wait):
+                        capture_png(adb, device, tmp_cap)
+                        entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=True)
 
                 if entry is not None and entry["empty_count"] == 0:
                     consecutive_zeros += 1

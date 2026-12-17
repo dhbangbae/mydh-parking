@@ -504,11 +504,10 @@ function renderMarkers(zone) {
   if (state.showHighlight) {
     for (const spot of zone.spots || []) {
       const el = document.createElement("div");
-      const kindCls = spot.kind === "disabled" ? "disabled" : "regular";
-      el.className = `spot-marker ${kindCls}`;
+      el.className = "spot-marker regular";
       el.style.left = `${(spot.x_pct * 100).toFixed(3)}%`;
       el.style.top = `${(spot.y_pct * 100).toFixed(3)}%`;
-      el.title = spot.kind === "disabled" ? `장애인 빈자리 #${spot.id}` : `빈칸 #${spot.id}`;
+      el.title = `빈칸 #${spot.id}`;
       if (state.showNumbers) {
         el.textContent = String(spot.id);
       }
