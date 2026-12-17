@@ -231,13 +231,10 @@ def _node_center(node: ET.Element) -> tuple[int, int]:
 def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = False) -> Optional[ET.Element]:
     """
     Auto-recover into the '전체 주차장 현황' screen (where `cl_floor` is visible).
-    Handles all 3 states automatically:
-      1) '조회 > 내차 위치' screen (PARKING button) -> tap PARKING -> tap iv_zoom
-      2) 'Parking' screen (iv_zoom expand button) -> tap iv_zoom
-      3) '전체 주차장 현황' screen (when force_reenter=True) -> tap iv_back -> tap PARKING/iv_zoom
-    Returns the UI XML root containing `cl_floor`, or None if recovery failed.
+    Handles the full MyDH navigation chain automatically:
+      우리집 -> 조회 -> 내차 위치 -> PARKING -> 확대 버튼(iv_zoom) -> 전체 주차장 현황
     """
-    for attempt in range(1, 5):
+    for attempt in range(1, 7):
         root = dump_ui_xml(adb, device)
 
         # Dismiss dropdown sheet if open
@@ -249,21 +246,11 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         if not force_reenter and find_node_by_id(root, ":id/cl_floor") is not None:
             return root
 
-        # Case 1: On '조회 > 내차 위치' screen -> tap PARKING button, then tap iv_zoom
-        parking_btn = find_node_by_text(root, "PARKING")
-        if parking_btn is not None:
-            px, py = _node_center(parking_btn)
-            print(f"  [RECOVER {attempt}/4] PARKING 버튼 탭 ({px}, {py})...")
-            tap(adb, device, px, py)
-            time.sleep(2.2)
-            root = dump_ui_xml(adb, device)
-            # Fall through immediately to tap iv_zoom on the 'Parking' screen
-
-        # Case 2: On 'Parking' screen -> tap iv_zoom (확대 버튼)
+        # Case 1: On 'Parking' screen -> tap iv_zoom (확대 버튼)
         iv_zoom = find_node_by_id(root, ":id/iv_zoom")
         if iv_zoom is not None:
             zx, zy = _node_center(iv_zoom)
-            print(f"  [RECOVER {attempt}/4] 확대 버튼(iv_zoom) 탭 ({zx}, {zy}) -> 전체 주차장 현황 진입...")
+            print(f"  [RECOVER {attempt}/6] 확대 버튼(iv_zoom) 탭 ({zx}, {zy}) -> 전체 주차장 현황 진입...")
             tap(adb, device, zx, zy)
             time.sleep(2.5)
             root2 = dump_ui_xml(adb, device)
@@ -272,11 +259,51 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
             force_reenter = False
             continue
 
-        # Case 3: Tap iv_back (좌측 화살표) to step back to 'Parking' or '내차 위치'
+        # Case 2: On '조회 > 내차 위치' screen -> tap PARKING button
+        parking_btn = find_node_by_text(root, "PARKING")
+        if parking_btn is not None:
+            px, py = _node_center(parking_btn)
+            print(f"  [RECOVER {attempt}/6] PARKING 버튼 탭 ({px}, {py})...")
+            tap(adb, device, px, py)
+            time.sleep(2.2)
+            force_reenter = False
+            continue
+
+        # Case 3: On '조회' tab (e.g. 택배 / 차량조회 / 세대현관) -> tap '내차 위치'
+        mycar_tab = find_node_by_text(root, "내차 위치")
+        if mycar_tab is not None:
+            mx, my = _node_center(mycar_tab)
+            print(f"  [RECOVER {attempt}/6] '내차 위치' 탭 클릭 ({mx}, {my})...")
+            tap(adb, device, mx, my)
+            time.sleep(1.5)
+            force_reenter = False
+            continue
+
+        # Case 4: On '우리집' other sub-tab (스마트홈 / Hi-oT / H 헬퍼) -> tap '조회'
+        inquiry_tab = find_node_by_text(root, "조회")
+        if inquiry_tab is not None:
+            ix, iy = _node_center(inquiry_tab)
+            print(f"  [RECOVER {attempt}/6] '조회' 탭 클릭 ({ix}, {iy})...")
+            tap(adb, device, ix, iy)
+            time.sleep(1.4)
+            force_reenter = False
+            continue
+
+        # Case 5: On another bottom tab (THE H / 단지생활 / 마이) -> tap '우리집'
+        home_tab = find_node_by_text(root, "우리집")
+        if home_tab is not None:
+            hx, hy = _node_center(home_tab)
+            print(f"  [RECOVER {attempt}/6] '우리집' 하단 탭 클릭 ({hx}, {hy})...")
+            tap(adb, device, hx, hy)
+            time.sleep(1.4)
+            force_reenter = False
+            continue
+
+        # Case 6: Sub-screen with left back arrow (iv_back)
         iv_back = find_node_by_id(root, ":id/iv_back")
         if iv_back is not None:
             bx, by = _node_center(iv_back)
-            print(f"  [RECOVER {attempt}/4] 좌측 화살표(iv_back) 탭 ({bx}, {by})...")
+            print(f"  [RECOVER {attempt}/6] 좌측 화살표(iv_back) 탭 ({bx}, {by})...")
             tap(adb, device, bx, by)
             time.sleep(2.0)
             force_reenter = False
