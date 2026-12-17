@@ -363,6 +363,8 @@ def collect_once(
     collected: set[str] = set()
     stale_scrolls = 0
     consecutive_zeros = 0
+    last_captured_zid: Optional[str] = None
+    last_map_thumb = None
 
     while True:
         items = get_dropdown_items(root)
@@ -419,9 +421,40 @@ def collect_once(
                 root = open_dropdown(adb, device, dropdown_xy)
                 continue
 
-            # Capture with 0-spot protection: if 0 spots, go Back -> Expand -> re-select & retry
+            # Capture with stale-image protection + 0-spot protection
+            import cv2
+            import numpy as np
+
             tmp_cap = CAPTURES_DIR / f"_tmp_{zid}.png"
-            capture_png(adb, device, tmp_cap)
+            entry = None
+            cur_thumb = None
+            is_stale_same_map = False
+
+            for img_try in range(1, 4):
+                capture_png(adb, device, tmp_cap)
+                cap_bgr = cv2.imread(str(tmp_cap))
+                if cap_bgr is not None:
+                    map_bgr, _ = analyzer.crop_map_from_capture(cap_bgr)
+                    cur_thumb = cv2.resize(cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY), (64, 64))
+                    if last_map_thumb is not None and last_captured_zid != zid:
+                        diff = float(np.mean(np.abs(cur_thumb.astype(np.float32) - last_map_thumb.astype(np.float32))))
+                        if diff < 2.5:
+                            is_stale_same_map = True
+                            if img_try < 3:
+                                print(f"     [WAIT {img_try}/2] {zid} 도면 로딩 지연(이전 구역과 동일) -> 1.2초 대기 후 재캡처...")
+                                time.sleep(1.2)
+                                continue
+                        else:
+                            is_stale_same_map = False
+                break
+
+            if is_stale_same_map:
+                print(f"     [SKIP] {zid} 도면이 직전 구역({last_captured_zid})과 동일하여 덮어쓰지 않고 건너뜁니다.")
+                tmp_cap.unlink(missing_ok=True)
+                collected.add(zid)
+                root = open_dropdown(adb, device, dropdown_xy)
+                continue
+
             entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=False)
 
             if entry is not None and entry["empty_count"] == 0:
@@ -461,6 +494,8 @@ def collect_once(
                     saved_entry = analyzer.analyze_zone_image(zid, target_cap, save_map=True)
                     if saved_entry is not None:
                         existing_entries[zid] = saved_entry
+                        last_captured_zid = zid
+                        last_map_thumb = cur_thumb
                         print(f"     완료: 빈자리 {saved_entry['empty_count']} / {saved_entry['total_spots']}대")
 
             tmp_cap.unlink(missing_ok=True)
