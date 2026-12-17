@@ -115,11 +115,27 @@ def find_node_by_id(root: ET.Element, suffix: str) -> Optional[ET.Element]:
 
 
 def find_node_by_text(root: ET.Element, target_text: str) -> Optional[ET.Element]:
-    want = target_text.strip().lower()
+    """Match either `text` or `content-desc`, ignoring whitespace and letter case."""
+    want = re.sub(r"\s+", "", target_text).lower()
     for node in root.iter("node"):
-        if node.attrib.get("text", "").strip().lower() == want:
+        t = re.sub(r"\s+", "", node.attrib.get("text", "")).lower()
+        d = re.sub(r"\s+", "", node.attrib.get("content-desc", "")).lower()
+        if t == want or d == want:
             return node
     return None
+
+
+def is_mydh_foreground(root: ET.Element) -> bool:
+    for node in root.iter("node"):
+        if node.attrib.get("package", "") == "com.hdechome.mytheh":
+            return True
+    return False
+
+
+def launch_mydh_app(adb: str, device: str) -> None:
+    print("  [RECOVER] 마이디에이치 앱이 포그라운드에 없어 자동 실행합니다...")
+    adb_run(adb, device, "shell", "monkey", "-p", "com.hdechome.mytheh", "-c", "android.intent.category.LAUNCHER", "1")
+    time.sleep(5.0)
 
 
 def get_dropdown_items(root: ET.Element) -> list[tuple[str, tuple[int, int, int, int], bool]]:
@@ -234,8 +250,14 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
     Handles the full MyDH navigation chain automatically:
       우리집 -> 조회 -> 내차 위치 -> PARKING -> 확대 버튼(iv_zoom) -> 전체 주차장 현황
     """
-    for attempt in range(1, 7):
+    for attempt in range(1, 8):
         root = dump_ui_xml(adb, device)
+
+        # Case 0: If MyDH app crashed or closed to launcher, relaunch it automatically
+        if not is_mydh_foreground(root):
+            launch_mydh_app(adb, device)
+            force_reenter = False
+            continue
 
         # Dismiss dropdown sheet if open
         if get_dropdown_items(root):
@@ -250,7 +272,7 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         iv_zoom = find_node_by_id(root, ":id/iv_zoom")
         if iv_zoom is not None:
             zx, zy = _node_center(iv_zoom)
-            print(f"  [RECOVER {attempt}/6] 확대 버튼(iv_zoom) 탭 ({zx}, {zy}) -> 전체 주차장 현황 진입...")
+            print(f"  [RECOVER {attempt}/7] 확대 버튼(iv_zoom) 탭 ({zx}, {zy}) -> 전체 주차장 현황 진입...")
             tap(adb, device, zx, zy)
             time.sleep(2.5)
             root2 = dump_ui_xml(adb, device)
@@ -263,7 +285,7 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         parking_btn = find_node_by_text(root, "PARKING")
         if parking_btn is not None:
             px, py = _node_center(parking_btn)
-            print(f"  [RECOVER {attempt}/6] PARKING 버튼 탭 ({px}, {py})...")
+            print(f"  [RECOVER {attempt}/7] PARKING 버튼 탭 ({px}, {py})...")
             tap(adb, device, px, py)
             time.sleep(2.2)
             force_reenter = False
@@ -273,7 +295,7 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         mycar_tab = find_node_by_text(root, "내차 위치")
         if mycar_tab is not None:
             mx, my = _node_center(mycar_tab)
-            print(f"  [RECOVER {attempt}/6] '내차 위치' 탭 클릭 ({mx}, {my})...")
+            print(f"  [RECOVER {attempt}/7] '내차 위치' 탭 클릭 ({mx}, {my})...")
             tap(adb, device, mx, my)
             time.sleep(1.5)
             force_reenter = False
@@ -283,7 +305,7 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         inquiry_tab = find_node_by_text(root, "조회")
         if inquiry_tab is not None:
             ix, iy = _node_center(inquiry_tab)
-            print(f"  [RECOVER {attempt}/6] '조회' 탭 클릭 ({ix}, {iy})...")
+            print(f"  [RECOVER {attempt}/7] '조회' 탭 클릭 ({ix}, {iy})...")
             tap(adb, device, ix, iy)
             time.sleep(1.4)
             force_reenter = False
@@ -293,7 +315,7 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         home_tab = find_node_by_text(root, "우리집")
         if home_tab is not None:
             hx, hy = _node_center(home_tab)
-            print(f"  [RECOVER {attempt}/6] '우리집' 하단 탭 클릭 ({hx}, {hy})...")
+            print(f"  [RECOVER {attempt}/7] '우리집' 하단 탭 클릭 ({hx}, {hy})...")
             tap(adb, device, hx, hy)
             time.sleep(1.4)
             force_reenter = False
@@ -303,13 +325,15 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         iv_back = find_node_by_id(root, ":id/iv_back")
         if iv_back is not None:
             bx, by = _node_center(iv_back)
-            print(f"  [RECOVER {attempt}/6] 좌측 화살표(iv_back) 탭 ({bx}, {by})...")
+            print(f"  [RECOVER {attempt}/7] 좌측 화살표(iv_back) 탭 ({bx}, {by})...")
             tap(adb, device, bx, by)
             time.sleep(2.0)
             force_reenter = False
             continue
 
-        # Fallback: press Android Back once
+        # Fallback: log visible texts for diagnostics & press Android Back once
+        vis_texts = [n.attrib.get("text", "").strip() for n in root.iter("node") if n.attrib.get("text", "").strip()]
+        print(f"  [RECOVER {attempt}/7] 알 수 없는 화면(텍스트: {vis_texts[:8]}) -> 뒤로가기 시도")
         adb_run(adb, device, "shell", "input", "keyevent", "4")
         time.sleep(1.4)
         force_reenter = False
