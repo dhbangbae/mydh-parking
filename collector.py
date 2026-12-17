@@ -114,6 +114,14 @@ def find_node_by_id(root: ET.Element, suffix: str) -> Optional[ET.Element]:
     return None
 
 
+def find_node_by_text(root: ET.Element, target_text: str) -> Optional[ET.Element]:
+    want = target_text.strip().lower()
+    for node in root.iter("node"):
+        if node.attrib.get("text", "").strip().lower() == want:
+            return node
+    return None
+
+
 def get_dropdown_items(root: ET.Element) -> list[tuple[str, tuple[int, int, int, int], bool]]:
     items = []
     for node in root.iter("node"):
@@ -223,11 +231,13 @@ def _node_center(node: ET.Element) -> tuple[int, int]:
 def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = False) -> Optional[ET.Element]:
     """
     Auto-recover into the '전체 주차장 현황' screen (where `cl_floor` is visible).
-    - If `iv_zoom` (확대 버튼) is visible on the 'Parking' screen, tap it directly.
-    - Otherwise (or when `force_reenter=True`), tap `iv_back` (좌측 화살표), wait, then tap `iv_zoom`.
+    Handles all 3 states automatically:
+      1) '조회 > 내차 위치' screen (PARKING button) -> tap PARKING -> tap iv_zoom
+      2) 'Parking' screen (iv_zoom expand button) -> tap iv_zoom
+      3) '전체 주차장 현황' screen (when force_reenter=True) -> tap iv_back -> tap PARKING/iv_zoom
     Returns the UI XML root containing `cl_floor`, or None if recovery failed.
     """
-    for attempt in range(1, 4):
+    for attempt in range(1, 5):
         root = dump_ui_xml(adb, device)
 
         # Dismiss dropdown sheet if open
@@ -239,39 +249,42 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         if not force_reenter and find_node_by_id(root, ":id/cl_floor") is not None:
             return root
 
-        # Case 1: Already on the parent 'Parking' screen -> tap iv_zoom (확대 버튼)
+        # Case 1: On '조회 > 내차 위치' screen -> tap PARKING button, then tap iv_zoom
+        parking_btn = find_node_by_text(root, "PARKING")
+        if parking_btn is not None:
+            px, py = _node_center(parking_btn)
+            print(f"  [RECOVER {attempt}/4] PARKING 버튼 탭 ({px}, {py})...")
+            tap(adb, device, px, py)
+            time.sleep(2.2)
+            root = dump_ui_xml(adb, device)
+            # Fall through immediately to tap iv_zoom on the 'Parking' screen
+
+        # Case 2: On 'Parking' screen -> tap iv_zoom (확대 버튼)
         iv_zoom = find_node_by_id(root, ":id/iv_zoom")
         if iv_zoom is not None:
             zx, zy = _node_center(iv_zoom)
-            print(f"  [RECOVER] 확대 버튼(iv_zoom) 탭 ({zx}, {zy}) -> 전체 주차장 현황 진입...")
+            print(f"  [RECOVER {attempt}/4] 확대 버튼(iv_zoom) 탭 ({zx}, {zy}) -> 전체 주차장 현황 진입...")
             tap(adb, device, zx, zy)
             time.sleep(2.5)
             root2 = dump_ui_xml(adb, device)
             if find_node_by_id(root2, ":id/cl_floor") is not None:
                 return root2
+            force_reenter = False
             continue
 
-        # Case 2: Tap iv_back (좌측 화살표) to go back to 'Parking', then tap iv_zoom
+        # Case 3: Tap iv_back (좌측 화살표) to step back to 'Parking' or '내차 위치'
         iv_back = find_node_by_id(root, ":id/iv_back")
         if iv_back is not None:
             bx, by = _node_center(iv_back)
-            print(f"  [RECOVER {attempt}/3] 좌측 화살표(iv_back) 탭 ({bx}, {by})...")
+            print(f"  [RECOVER {attempt}/4] 좌측 화살표(iv_back) 탭 ({bx}, {by})...")
             tap(adb, device, bx, by)
             time.sleep(2.0)
-            parent_root = dump_ui_xml(adb, device)
-            iv_zoom = find_node_by_id(parent_root, ":id/iv_zoom")
-            if iv_zoom is not None:
-                zx, zy = _node_center(iv_zoom)
-                print(f"  [RECOVER {attempt}/3] 확대 버튼(iv_zoom) 탭 ({zx}, {zy})...")
-                tap(adb, device, zx, zy)
-                time.sleep(2.5)
-                root2 = dump_ui_xml(adb, device)
-                if find_node_by_id(root2, ":id/cl_floor") is not None:
-                    return root2
-        else:
-            # Fallback: try pressing Android Back once to see if we land on Parking screen
-            adb_run(adb, device, "shell", "input", "keyevent", "4")
-            time.sleep(1.2)
+            force_reenter = False
+            continue
+
+        # Fallback: press Android Back once
+        adb_run(adb, device, "shell", "input", "keyevent", "4")
+        time.sleep(1.4)
         force_reenter = False
 
     return None
