@@ -430,13 +430,20 @@ def collect_once(
     last_captured_zid: Optional[str] = None
     last_map_thumb = None
 
+    empty_dropdown_retries = 0
+
     while True:
         items = get_dropdown_items(root)
         if not items:
-            root = open_dropdown(adb, device, dropdown_xy)
-            items = get_dropdown_items(root)
-            if not items:
-                break
+            empty_dropdown_retries += 1
+            if empty_dropdown_retries <= 3:
+                print(f"  [RETRY {empty_dropdown_retries}/3] 드롭다운이 열리지 않아 다시 시도합니다...")
+                recover_to_parking_overview(adb, device, force_reenter=False)
+                root = open_dropdown(adb, device, dropdown_xy)
+                continue
+            print("  [WARN] 드롭다운을 열지 못해 이번 사이클을 중단합니다.")
+            break
+        empty_dropdown_retries = 0
 
         for zid, _, _ in items:
             if zid not in ordered_ids:
@@ -580,14 +587,20 @@ def collect_once(
 
         # All visible items are collected -> scroll down to reveal next batch
         prev_visible = [z for z, _, _ in items]
-        swipe(adb, device, 540, 1780, 540, 1220, 320)
-        time.sleep(0.45)
+        swipe(adb, device, 540, 1800, 540, 1180, 350)
+        time.sleep(0.5)
         root = dump_ui_xml(adb, device)
         after_visible = [z for z, _, _ in get_dropdown_items(root)]
 
+        if not after_visible:
+            # Bottom sheet accidentally closed during swipe -> reopen and retry scroll
+            root = open_dropdown(adb, device, dropdown_xy)
+            continue
+
         if after_visible == prev_visible:
             stale_scrolls += 1
-            if stale_scrolls >= 2:
+            max_stale = 2 if len(collected) >= 34 else 5
+            if stale_scrolls >= max_stale:
                 # Reached the bottom of the dropdown list
                 adb_run(adb, device, "shell", "input", "keyevent", "4")
                 time.sleep(0.3)
@@ -609,6 +622,9 @@ def collect_once(
         }
     )
     print(f"[{datetime.now(KST).strftime('%H:%M:%S')}] 수집 완료: 총 {len(collected)}개 구역")
+    if not max_zones and len(collected) < 30:
+        raise RuntimeError(f"부분 수집 감지 ({len(collected)}/35개 구역) -> 배포 생략 후 재시도")
+
     return ordered_ids
 
 
