@@ -47,8 +47,8 @@ body {
   display: flex;
   align-items: stretch;
   height: 44px;
-  min-width: 320px;
-  max-width: 440px;
+  min-width: 340px;
+  max-width: 520px;
   background: linear-gradient(135deg, #0c1f3f 0%, #163567 100%);
   border-radius: 10px;
   overflow: hidden;
@@ -91,9 +91,9 @@ body {
 
 .header-banner-text {
   color: #ffffff;
-  font-size: 14px;
+  font-size: 17px;
   font-weight: 800;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -803,13 +803,17 @@ body {
     z-index: 200;
   }
   .header-banner-logo-wrap {
-    padding: 6px 16px 6px 12px;
+    padding: 6px 14px 6px 10px;
   }
   .header-banner-logo {
     height: 28px;
   }
+  .header-banner-body {
+    padding: 0 10px 0 4px;
+  }
   .header-banner-text {
-    font-size: 13.5px;
+    font-size: 16px;
+    letter-spacing: -0.5px;
   }
   .brand-badge {
     width: 34px;

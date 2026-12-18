@@ -3,62 +3,64 @@ const IS_LOCAL_API =
 const SAVED_BUILDING_KEY = "dh_bangbae_default_building";
 const VISITOR_ID_KEY = "dh_bangbae_visitor_id";
 
-// 배너 랜덤 문구 목록 (원하시는 문구를 자유롭게 추가/수정하실 수 있습니다)
+// 상단 배너(서울법대 공인중개사사무소) 랜덤 문구 목록
 const BANNER_MESSAGES = [
   "주차는 편하게, 매매·전세는 든든하게",
   "빈자리 찾는 센스, 좋은 매물 찾는 안목",
-  "입주민을 위한 앱, 입주민을 위한 중개",
   "절세를 위한 교환·매매 상담 상시 가능",
-  "똑똑한 절세·교환 전략, 언제든 무료 상담",
-  "매매부터 절세 교환까지 원스톱 상담",
-  "디에이치방배 맞춤형 절세·매매 컨설팅",
-  "법을 아는 중개, 안심되는 부동산 거래",
-  "계약부터 권리분석까지, 확실한 책임중개",
-  "복잡한 부동산 거래, 명쾌한 법률적 해법",
   "디에이치방배 전문 · 믿고 맡기는 중개",
   "디에이치방배 실시간 시세·매물 문의",
-  "우리 단지 최신 시세, 편하게 물어보세요",
-  "매물 접수부터 빠른 계약까지 상시 상담",
   "매매·전월세·교환, 지금 바로 무료 상담",
 ];
+const BANNER_PERIODIC_TEXT = "서울법대공인중개사사무소";
 
-// 하단 배너(머리편한신경과) 랜덤 문구 목록
+// 하단 배너(머리편한신경과·내과) 랜덤 문구 목록
 const BOTTOM_BANNER_MESSAGES = [
-  "디에이치방배 3층 · 머리편한신경과",
+  "디에이치방배 3층 · 머리편한신경과·내과",
   "두통·어지럼 · 뇌혈관질환 · 인지장애",
   "신경과·내과 진료 | 서영배 원장",
-  "머리편한신경과 예약 02-6242-1119",
+  "머리편한신경과·내과 예약 02-6242-1119",
   "디에이치방배 상가 3층 225호",
-  "두통·어지럼증 정밀진료 | 신경과",
-  "뇌혈관·인지장애 클리닉 3층 225호",
-  "우리 단지 3층 머리편한신경과",
+  "두통·어지럼증 정밀진료 | 신경과·내과",
+  "뇌혈관·인지장애 클리닉 | 신경과·내과",
+  "우리 단지 3층 머리편한신경과·내과",
 ];
 
-function startRotatingBanner(elementId, messages, intervalMs = 8000) {
+function startRotatingBanner(elementId, messages, intervalMs = 8000, periodicText = "", periodicEvery = 0) {
   const el = document.getElementById(elementId);
   if (!el || !messages || messages.length === 0) return;
 
   let currentIdx = Math.floor(Math.random() * messages.length);
+  let tick = 1;
   el.textContent = messages[currentIdx];
 
-  if (messages.length > 1) {
+  if (messages.length > 1 || periodicText) {
     setInterval(() => {
-      let nextIdx = currentIdx;
-      while (nextIdx === currentIdx) {
-        nextIdx = Math.floor(Math.random() * messages.length);
+      tick += 1;
+      let nextText;
+      if (periodicText && periodicEvery > 0 && tick % periodicEvery === 0) {
+        nextText = periodicText;
+      } else {
+        let nextIdx = currentIdx;
+        if (messages.length > 1) {
+          while (nextIdx === currentIdx) {
+            nextIdx = Math.floor(Math.random() * messages.length);
+          }
+        }
+        currentIdx = nextIdx;
+        nextText = messages[currentIdx];
       }
-      currentIdx = nextIdx;
       el.style.opacity = "0";
       setTimeout(() => {
-        el.textContent = messages[currentIdx];
+        el.textContent = nextText;
         el.style.opacity = "1";
       }, 220);
     }, intervalMs);
   }
 }
 
-startRotatingBanner("header-banner-text", BANNER_MESSAGES);
-startRotatingBanner("bottom-banner-text", BOTTOM_BANNER_MESSAGES);
+startRotatingBanner("header-banner-text", BANNER_MESSAGES, 8000, BANNER_PERIODIC_TEXT, 3);
+startRotatingBanner("bottom-banner-text", BOTTOM_BANNER_MESSAGES, 8000);
 
 function getVisitorId() {
   let vid = localStorage.getItem(VISITOR_ID_KEY);
