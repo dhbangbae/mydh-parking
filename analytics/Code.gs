@@ -170,29 +170,26 @@ function doGet(e) {
       const visitorKey = clientIp ? "ip:" + clientIp : "id:" + visitorId;
 
       if (eventName === "visit") {
-        const dayKey = dateStr + "|" + visitorKey;
-        if (!seenVisitPerDay[dayKey]) {
-          seenVisitPerDay[dayKey] = true;
-          totalVisits++;
-          totalVisitors[visitorKey] = true;
+        // 중복 포함 모든 방문 횟수를 그대로 집계
+        totalVisits++;
+        totalVisitors[visitorKey] = true;
 
-          if (!dailyMap[dateStr]) {
-            dailyMap[dateStr] = { visits: 0, visitors: {} };
-          }
-          dailyMap[dateStr].visits++;
-          dailyMap[dateStr].visitors[visitorKey] = true;
+        if (!dailyMap[dateStr]) {
+          dailyMap[dateStr] = { visits: 0, visitors: {} };
+        }
+        dailyMap[dateStr].visits++;
+        dailyMap[dateStr].visitors[visitorKey] = true;
 
-          if (hourlyMap[hourStr] !== undefined) {
-            hourlyMap[hourStr]++;
-          }
+        if (hourlyMap[hourStr] !== undefined) {
+          hourlyMap[hourStr]++;
+        }
 
-          if (device === "mobile") deviceMap.mobile++;
-          else deviceMap.desktop++;
+        if (device === "mobile") deviceMap.mobile++;
+        else deviceMap.desktop++;
 
-          if (dateStr === todayKst) {
-            todayVisits++;
-            todayVisitors[visitorKey] = true;
-          }
+        if (dateStr === todayKst) {
+          todayVisits++;
+          todayVisitors[visitorKey] = true;
         }
       }
 

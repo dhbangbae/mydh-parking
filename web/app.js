@@ -736,10 +736,17 @@ async function pollLoop() {
   setTimeout(pollLoop, nextMs);
 }
 
-// Immediately fetch latest data when user returns to the tab or unlocks phone
+// Immediately fetch latest data when user returns to the tab or unlocks phone;
+// also log a new visit if returning after 5+ minutes with the tab left open.
+let lastVisitLogTs = Date.now();
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     fetchStatus().catch(() => {});
+    const now = Date.now();
+    if (now - lastVisitLogTs >= 5 * 60 * 1000) {
+      lastVisitLogTs = now;
+      sendStatEvent("visit", state.buildingFilter || "ALL", state.selectedZoneId || "");
+    }
   }
 });
 
