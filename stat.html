@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>디에이치방배 주차현황 — 접속 통계</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-2: #273449;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --blue: #38bdf8;
+      --amber: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Pretendard", "Malgun Gothic", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    .btn-ghost {
+      background: var(--bg);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-ghost:hover { color: var(--text); border-color: #475569; }
+    .btn-ghost.active {
+      background: rgba(16, 185, 129, 0.16);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+    .error-banner {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+    .header h1 { font-size: 20px; font-weight: 800; }
+    .header .sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); }
+    .kpi-val { font-size: 22px; font-weight: 800; margin-top: 4px; }
+    .kpi-val.accent { color: var(--accent); }
+    .kpi-val.blue { color: var(--blue); }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .card-title { font-size: 15px; font-weight: 700; }
+    .b-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 520px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .b-row {
+      display: grid;
+      grid-template-columns: 56px 1fr 115px;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .b-name { font-weight: 700; }
+    .bar-track {
+      height: 10px;
+      background: var(--bg);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #10b981, #38bdf8);
+      border-radius: 999px;
+      min-width: 3px;
+    }
+    .b-nums {
+      text-align: right;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .b-nums strong { color: var(--text); }
+    .chart-scroll {
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .v-chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      height: 170px;
+      padding-top: 20px;
+      min-width: 100%;
+    }
+    .v-col {
+      flex: 1;
+      min-width: 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100%;
+      justify-content: flex-end;
+      gap: 4px;
+    }
+    .v-val { font-size: 10px; color: var(--accent); font-weight: 700; }
+    .v-bar {
+      width: 100%;
+      max-width: 28px;
+      background: linear-gradient(180deg, #10b981, #059669);
+      border-radius: 5px 5px 2px 2px;
+      min-height: 2px;
+    }
+    .v-bar.blue {
+      background: linear-gradient(180deg, #38bdf8, #0284c7);
+    }
+    .v-lbl { font-size: 10px; color: var(--muted); white-space: nowrap; }
+    .empty-note {
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+      padding: 36px 12px;
+    }
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="error-banner" class="error-banner"></div>
+
+    <div class="header">
+      <div>
+        <h1>📊 디에이치방배 주차현황 접속 통계</h1>
+        <div id="generated-at" class="sub">불러오는 중...</div>
+      </div>
+      <div class="header-actions">
+        <button class="btn-ghost period-btn" data-days="7" type="button">최근 7일</button>
+        <button class="btn-ghost period-btn active" data-days="30" type="button">최근 30일</button>
+        <button class="btn-ghost period-btn" data-days="3650" type="button">전체</button>
+        <button id="btn-refresh" class="btn-ghost" type="button">↻ 새로고침</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">오늘 방문 수</div>
+        <div id="k-today-uv" class="kpi-val accent">-</div>
+        <div id="k-today-pv" class="kpi-sub">중복 포함 전체</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">기간 총 방문 수</div>
+        <div id="k-total-uv" class="kpi-val blue">-</div>
+        <div id="k-total-pv" class="kpi-sub">중복 포함 전체</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">이용 동 수</div>
+        <div id="k-bldg-cnt" class="kpi-val">-</div>
+        <div class="kpi-sub">전체 29개동 중</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">모바일 비율</div>
+        <div id="k-mobile-pct" class="kpi-val">-</div>
+        <div id="k-device-sub" class="kpi-sub">모바일 - / PC -</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">최다 이용 동</div>
+        <div id="k-top-bldg" class="kpi-val accent">-</div>
+        <div id="k-top-bldg-sub" class="kpi-sub">-</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">🏢 동별 조회 현황 (101동~129동)</span>
+          <div style="display:flex;gap:6px;">
+            <button id="sort-popular" class="btn-ghost active" type="button">인기순</button>
+            <button id="sort-number" class="btn-ghost" type="button">동 번호순</button>
+          </div>
+        </div>
+        <div id="bldg-list" class="b-list"></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">📅 일별 방문 수 추이 (중복 포함)</span>
+          </div>
+          <div class="chart-scroll">
+            <div id="daily-chart" class="v-chart"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">🕒 시간대별 접속 분포 (00~23시)</span>
+          </div>
+          <div class="chart-scroll">
+            <div id="hourly-chart" class="v-chart"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./stats-config.js?v=20261224111902"></script>
+  <script>
+    const state = {
+      days: 30,
+      sortMode: "popular",
+      data: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showError(msg) {
+      const box = $("error-banner");
+      if (!msg) {
+        box.style.display = "none";
+        box.textContent = "";
+      } else {
+        box.style.display = "block";
+        box.textContent = msg;
+      }
+    }
+
+    async function loadStats() {
+      const endpoint = (window.STATS_ENDPOINT || "").trim();
+      if (!endpoint) {
+        showError("web/stats-config.js에 Google Apps Script 웹 앱 URL이 설정되지 않았습니다.");
+        return;
+      }
+
+      $("btn-refresh").disabled = true;
+      $("btn-refresh").textContent = "불러오는 중...";
+      showError("");
+
+      try {
+        const url = `${endpoint}?days=${state.days}&t=${Date.now()}`;
+        const res = await fetch(url);
+        const json = await res.json();
+        if (!json.ok) {
+          showError(`통계 오류: ${json.error || "알 수 없는 오류"} (Code.gs 새 버전 배포 필요)`);
+          return;
+        }
+        state.data = json;
+        renderDashboard();
+      } catch (err) {
+        showError("통계 서버 연결 실패: Apps Script 배포 권한을 확인해 주세요.");
+      } finally {
+        $("btn-refresh").disabled = false;
+        $("btn-refresh").textContent = "↻ 새로고침";
+      }
+    }
+
+    function renderDashboard() {
+      const d = state.data;
+      if (!d) return;
+      const s = d.summary;
+
+      $("generated-at").textContent = `기준 시각: ${d.generated_at} KST (오늘: ${d.today} · 중복 포함 전체 집계)`;
+      $("k-today-uv").textContent = `${s.today_visits}회`;
+      $("k-today-pv").textContent = `중복 제외 ${s.today_unique_visitors}명`;
+      $("k-total-uv").textContent = `${s.total_visits}회`;
+      $("k-total-pv").textContent = `중복 제외 ${s.total_unique_visitors}명`;
+      $("k-bldg-cnt").textContent = `${d.buildings.length}개동`;
+
+      const devTotal = (s.mobile_visits || 0) + (s.desktop_visits || 0);
+      const mobPct = devTotal > 0 ? Math.round((s.mobile_visits / devTotal) * 100) : 0;
+      $("k-mobile-pct").textContent = `${mobPct}%`;
+      $("k-device-sub").textContent = `모바일 ${s.mobile_visits} / PC ${s.desktop_visits}`;
+
+      if (d.buildings.length > 0) {
+        const top = [...d.buildings].sort((a, b) => b.views - a.views || b.unique_visitors - a.unique_visitors)[0];
+        $("k-top-bldg").textContent = top.building;
+        $("k-top-bldg-sub").textContent = `총 조회 ${top.views}회 (오늘 ${top.today_views || 0}회)`;
+      } else {
+        $("k-top-bldg").textContent = "-";
+        $("k-top-bldg-sub").textContent = "집계 대기 중";
+      }
+
+      renderBuildings();
+      renderDailyChart();
+      renderHourlyChart();
+    }
+
+    function renderBuildings() {
+      const list = [...(state.data.buildings || [])];
+      if (list.length === 0) {
+        $("bldg-list").innerHTML = `<div class="empty-note">아직 동별 이용 기록이 없습니다.</div>`;
+        return;
+      }
+      if (state.sortMode === "popular") {
+        list.sort((a, b) => b.views - a.views || b.unique_visitors - a.unique_visitors);
+      } else {
+        list.sort((a, b) => (parseInt(a.building, 10) || 0) - (parseInt(b.building, 10) || 0));
+      }
+      const maxViews = Math.max(...list.map((x) => x.views), 1);
+
+      $("bldg-list").innerHTML = list
+        .map((b) => {
+          const pct = Math.max(4, Math.round((b.views / maxViews) * 100));
+          return `
+            <div class="b-row">
+              <span class="b-name">${b.building}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+              <span class="b-nums"><strong>${b.views}회</strong> · 오늘 ${b.today_views || 0}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function renderDailyChart() {
+      const daily = (state.data.daily || []).slice(-14);
+      if (daily.length === 0) {
+        $("daily-chart").innerHTML = `<div class="empty-note" style="width:100%;">아직 일별 접속 기록이 없습니다.</div>`;
+        return;
+      }
+      const maxVal = Math.max(...daily.map((x) => x.visits), 1);
+      $("daily-chart").innerHTML = daily
+        .map((d) => {
+          const h = Math.max(4, Math.round((d.visits / maxVal) * 115));
+          const shortDate = d.date.slice(5);
+          return `
+            <div class="v-col" title="${d.date}: 총 방문 ${d.visits}회 (중복 제외 ${d.unique_visitors}명)">
+              <span class="v-val">${d.visits}</span>
+              <div class="v-bar" style="height:${h}px"></div>
+              <span class="v-lbl">${shortDate}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    function renderHourlyChart() {
+      const hourly = state.data.hourly || {};
+      const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
+      const vals = hours.map((h) => hourly[h] || 0);
+      const maxVal = Math.max(...vals, 1);
+
+      $("hourly-chart").innerHTML = hours
+        .map((hr, idx) => {
+          const v = vals[idx];
+          const h = v > 0 ? Math.max(4, Math.round((v / maxVal) * 110)) : 2;
+          return `
+            <div class="v-col" title="${hr}시: ${v}회">
+              <span class="v-val">${v > 0 ? v : ""}</span>
+              <div class="v-bar blue" style="height:${h}px;opacity:${v > 0 ? 1 : 0.25}"></div>
+              <span class="v-lbl">${hr}</span>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    document.querySelectorAll(".period-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".period-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.days = parseInt(btn.dataset.days, 10);
+        loadStats();
+      });
+    });
+
+    $("btn-refresh").addEventListener("click", loadStats);
+
+    $("sort-popular").addEventListener("click", () => {
+      state.sortMode = "popular";
+      $("sort-popular").classList.add("active");
+      $("sort-number").classList.remove("active");
+      renderBuildings();
+    });
+
+    $("sort-number").addEventListener("click", () => {
+      state.sortMode = "number";
+      $("sort-number").classList.add("active");
+      $("sort-popular").classList.remove("active");
+      renderBuildings();
+    });
+
+    loadStats();
+  </script>
+</body>
+</html>
