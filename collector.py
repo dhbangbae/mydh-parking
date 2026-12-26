@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -28,6 +29,7 @@ DATA_DIR = BASE_DIR / "data"
 COLLECTOR_STATUS_FILE = DATA_DIR / "collector_status.json"
 
 DEFAULT_ADB_CANDIDATES = [
+    str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "platform-tools" / "adb.exe"),
     r"D:\LDPlayer\LDPlayer9\adb.exe",
     r"C:\LDPlayer\LDPlayer9\adb.exe",
     r"C:\LDPlayer\LDPlayer4.0\adb.exe",
@@ -39,12 +41,32 @@ def find_adb(explicit: Optional[str] = None) -> str:
     if explicit and Path(explicit).exists():
         return explicit
     for p in DEFAULT_ADB_CANDIDATES:
-        if Path(p).exists():
+        if p and Path(p).exists():
             return p
     found = shutil.which("adb")
     if found:
         return found
     raise FileNotFoundError("adb.exe를 찾을 수 없습니다. --adb 옵션으로 경로를 지정해 주세요.")
+
+
+def resolve_device(adb: str, requested: Optional[str] = None) -> str:
+    """Resolve ADB target serial. In 'auto' mode, prefers a connected USB smartphone over emulators."""
+    if requested and requested != "auto":
+        return requested
+    res = subprocess.run([adb, "devices"], capture_output=True, timeout=10)
+    out = res.stdout.decode("utf-8", errors="replace")
+    online: list[str] = []
+    for line in out.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1] == "device":
+            online.append(parts[0])
+    if not online:
+        raise RuntimeError("연결된 Android 기기(스마트폰 또는 에뮬레이터)가 없습니다.")
+    # Prefer physical USB smartphone over emulator-*
+    for serial in online:
+        if not serial.startswith("emulator-"):
+            return serial
+    return online[0]
 
 
 def adb_run(adb: str, device: str, *args: str, binary: bool = False, timeout: int = 15) -> bytes | str:
@@ -220,6 +242,43 @@ def open_dropdown(adb: str, device: str, dropdown_xy: tuple[int, int]) -> ET.Ele
     return root
 
 
+def _dropdown_swipe_coords(
+    items: list[tuple[str, tuple[int, int, int, int], bool]],
+) -> tuple[int, int, int]:
+    """Compute resolution-independent (mid_x, top_y, bottom_y) from visible dropdown rows."""
+    if items:
+        first_bnd = items[0][1]
+        last_bnd = items[-1][1]
+        mid_x = (first_bnd[0] + first_bnd[2]) // 2
+        top_y = (first_bnd[1] + first_bnd[3]) // 2
+        bottom_y = (last_bnd[1] + last_bnd[3]) // 2
+        if bottom_y > top_y + 100:
+            return mid_x, top_y, bottom_y
+    return 540, 1250, 1780
+
+
+def tap_refresh_button(adb: str, device: str, root: Optional[ET.Element] = None) -> None:
+    """Tap the top-right refresh button on '전체 주차장 현황' regardless of screen resolution."""
+    if root is not None:
+        for rid_suffix in (":id/iv_refresh", ":id/btn_refresh", ":id/iv_reload"):
+            node = find_node_by_id(root, rid_suffix)
+            if node is not None:
+                rx, ry = _node_center(node)
+                tap(adb, device, rx, ry)
+                return
+        # Fallback: find clickable top-right icon in header
+        best = None
+        for node in root.iter("node"):
+            if node.attrib.get("clickable") == "true":
+                x0, y0, x1, y1 = parse_bounds(node.attrib.get("bounds", ""))
+                if x0 >= 750 and y1 <= 360 and (x1 - x0) <= 260 and (y1 - y0) <= 260:
+                    best = ((x0 + x1) // 2, (y0 + y1) // 2)
+        if best is not None:
+            tap(adb, device, best[0], best[1])
+            return
+    tap(adb, device, 988, 160)
+
+
 def scroll_dropdown_to_top(adb: str, device: str, dropdown_xy: tuple[int, int]) -> ET.Element:
     """Safely scroll the bottom sheet RecyclerView to the very first item without dismissing the sheet."""
     root = dump_ui_xml(adb, device)
@@ -233,7 +292,8 @@ def scroll_dropdown_to_top(adb: str, device: str, dropdown_xy: tuple[int, int]) 
         if first == "A_B1_1" or first == prev_first:
             return root
         prev_first = first
-        swipe(adb, device, 540, 1300, 540, 1720, 260)
+        mx, top_y, bot_y = _dropdown_swipe_coords(items)
+        swipe(adb, device, mx, top_y + 30, mx, bot_y - 30, 260)
         time.sleep(0.35)
         root = dump_ui_xml(adb, device)
     return root
@@ -256,6 +316,16 @@ def recover_to_parking_overview(adb: str, device: str, force_reenter: bool = Fal
         # Case 0: If MyDH app crashed or closed to launcher, relaunch it automatically
         if not is_mydh_foreground(root):
             launch_mydh_app(adb, device)
+            force_reenter = False
+            continue
+
+        # Dismiss popup dialogs with '확인' button (e.g., transient network error / load failure)
+        ok_btn = find_node_by_text(root, "확인")
+        if ok_btn is not None and find_node_by_id(root, ":id/cl_floor") is None:
+            ox, oy = _node_center(ok_btn)
+            print(f"  [RECOVER {attempt}/7] 팝업 '확인' 버튼 탭 ({ox}, {oy})...")
+            tap(adb, device, ox, oy)
+            time.sleep(1.2)
             force_reenter = False
             continue
 
@@ -365,14 +435,15 @@ def reselect_zone_after_reenter(
                 if is_selected:
                     adb_run(adb, device, "shell", "input", "keyevent", "4")
                     time.sleep(0.35)
-                    tap(adb, device, 988, 138)
+                    tap_refresh_button(adb, device, dump_ui_xml(adb, device))
                 else:
                     cx, cy = (bnd[0] + bnd[2]) // 2, (bnd[1] + bnd[3]) // 2
                     tap(adb, device, cx, cy)
                 time.sleep(load_wait)
                 return True
         prev_vis = [z for z, _, _ in items]
-        swipe(adb, device, 540, 1780, 540, 1220, 260)
+        mx, top_y, bot_y = _dropdown_swipe_coords(items)
+        swipe(adb, device, mx, bot_y, mx, top_y, 260)
         time.sleep(0.32)
         r = dump_ui_xml(adb, device)
         if [z for z, _, _ in get_dropdown_items(r)] == prev_vis:
@@ -474,7 +545,7 @@ def collect_once(
                 # Tapping an already-selected item doesn't dismiss the sheet; close it & tap refresh
                 adb_run(adb, device, "shell", "input", "keyevent", "4")
                 time.sleep(0.55)
-                tap(adb, device, 988, 138)
+                tap_refresh_button(adb, device, dump_ui_xml(adb, device))
                 time.sleep(load_wait)
             else:
                 tap(adb, device, cx, cy)
@@ -587,7 +658,8 @@ def collect_once(
 
         # All visible items are collected -> scroll down to reveal next batch
         prev_visible = [z for z, _, _ in items]
-        swipe(adb, device, 540, 1800, 540, 1180, 350)
+        mx, top_y, bot_y = _dropdown_swipe_coords(items)
+        swipe(adb, device, mx, bot_y, mx, top_y, 350)
         time.sleep(0.5)
         root = dump_ui_xml(adb, device)
         after_visible = [z for z, _, _ in get_dropdown_items(root)]
@@ -631,7 +703,7 @@ def collect_once(
 def main() -> None:
     parser = argparse.ArgumentParser(description="MyDH LDPlayer 35-zone parking collector")
     parser.add_argument("--adb", default=None, help="Path to adb.exe")
-    parser.add_argument("--device", default="emulator-5554", help="ADB device serial")
+    parser.add_argument("--device", default="auto", help="ADB device serial (default: auto, prefers USB phone)")
     parser.add_argument("--interval", type=int, default=0, help="Seconds to wait between full cycles (default: 0 = immediate)")
     parser.add_argument("--wait", type=float, default=1.5, help="Seconds to wait after tapping a zone (default: 1.5)")
     parser.add_argument("--once", action="store_true", help="Run one collection cycle and exit")
@@ -640,10 +712,11 @@ def main() -> None:
     args = parser.parse_args()
 
     adb = find_adb(args.adb)
-    print(f"Using ADB: {adb} (device={args.device})")
+    device = resolve_device(adb, args.device)
+    print(f"Using ADB: {adb} (device={device})")
 
     if args.once:
-        collect_once(adb, args.device, load_wait=args.wait, max_zones=args.max_zones)
+        collect_once(adb, device, load_wait=args.wait, max_zones=args.max_zones)
         if args.publish:
             import publisher
             publisher.publish()
@@ -652,7 +725,8 @@ def main() -> None:
     while True:
         cycle_ok = False
         try:
-            collect_once(adb, args.device, load_wait=args.wait, max_zones=args.max_zones)
+            device = resolve_device(adb, args.device)
+            collect_once(adb, device, load_wait=args.wait, max_zones=args.max_zones)
             if args.publish:
                 import publisher
                 publisher.publish()
