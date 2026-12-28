@@ -163,188 +163,16 @@ def _is_disabled_in_stall(
     return False
 
 
-TEMPLATES_DIR = BASE_DIR / "assets" / "templates"
-_LABEL_TEMPLATES_CACHE: Optional[dict[str, list[np.ndarray]]] = None
-
-
-def _get_label_templates() -> dict[str, list[np.ndarray]]:
-    """Load and cache 4-orientation variants of `taekbae`, `hoecha`, and `gyeong` templates."""
-    global _LABEL_TEMPLATES_CACHE
-    if _LABEL_TEMPLATES_CACHE is not None:
-        return _LABEL_TEMPLATES_CACHE
-    cache: dict[str, list[np.ndarray]] = {}
-    for name in ("taekbae", "hoecha", "gyeong"):
-        p = TEMPLATES_DIR / f"{name}.png"
-        if not p.exists():
-            cache[name] = []
-            continue
-        base = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
-        if base is None:
-            cache[name] = []
-            continue
-        cache[name] = [
-            base,
-            cv2.rotate(base, cv2.ROTATE_90_CLOCKWISE),
-            cv2.rotate(base, cv2.ROTATE_180),
-            cv2.rotate(base, cv2.ROTATE_90_COUNTERCLOCKWISE),
-        ]
-    _LABEL_TEMPLATES_CACHE = cache
-    return cache
-
-
-def _extract_stall_geometry(
-    gray: np.ndarray,
-    hsv: np.ndarray,
-) -> tuple[list[tuple[int, int, int, int, int, int]], np.ndarray, float, float]:
-    """
-    Detect enclosed rectangular parking stalls and return
-    (stalls_list[(x, y, bw, bh, long_s, short_s)], label_map, med_long, med_short).
-    """
-    teal = cv2.inRange(hsv, (80, 60, 80), (105, 255, 255))
-    blue = cv2.inRange(hsv, (100, 45, 50), (135, 255, 235))
-
-    non_teal = gray[teal == 0]
-    if non_teal.size == 0:
-        return [], np.zeros(gray.shape, dtype=np.int32), 39.0, 18.0
-    bg_white = float(np.percentile(non_teal, 90))
-    thresh = max(120.0, bg_white - 25.0)
-
-    interior = ((gray >= thresh) | (blue > 0)) & (teal == 0)
-    interior_u8 = interior.astype(np.uint8) * 255
-
-    num, labels, stats, _ = cv2.connectedComponentsWithStats(interior_u8, connectivity=4)
-    cands: list[tuple[int, int, int, int, int, int]] = []
-    for i in range(1, num):
-        x, y, bw, bh, area = (int(stats[i][k]) for k in range(5))
-        if bw < 10 or bh < 10 or bw > 140 or bh > 140:
-            continue
-        if area < 120 or area > 6000:
-            continue
-        long_s, short_s = max(bw, bh), min(bw, bh)
-        ratio = long_s / max(short_s, 1)
-        if not (1.15 <= ratio <= 3.2):
-            continue
-        if area / (bw * bh) < 0.45:
-            continue
-        cands.append((x, y, bw, bh, long_s, short_s))
-
-    if not cands:
-        return [], labels, 39.0, 18.0
-
-    med_short = float(np.median([c[5] for c in cands]))
-    med_long = float(np.median([c[4] for c in cands]))
-    stalls = [
-        c
-        for c in cands
-        if (0.55 * med_short <= c[5] <= 1.75 * med_short)
-        and (0.55 * med_long <= c[4] <= 1.65 * med_long)
-    ]
-    return stalls, labels, med_long, med_short
-
-
-def _same_stall(gray: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> bool:
-    """Verify two points inside a stall aren't separated by a dark gray stall border wall."""
-    mh, mw = gray.shape
-    steps = max(abs(x1 - x0), abs(y1 - y0), 1)
-    for s in range(6, steps):
-        px = min(mw - 1, max(0, int(round(x0 + (x1 - x0) * s / steps))))
-        py = min(mh - 1, max(0, int(round(y0 + (y1 - y0) * s / steps))))
-        if gray[py, px] < 205:
-            return False
-    return True
-
-
-def _find_excluded_stall_centers(gray: np.ndarray, stall_scale: float) -> list[tuple[int, int]]:
-    """Find centers of all `택배` and `회차` labels across all 4 rotations."""
-    tmpls = _get_label_templates()
-    centers: list[tuple[int, int]] = []
-    mh, mw = gray.shape
-    for name in ("taekbae", "hoecha"):
-        for t_rot in tmpls.get(name, []):
-            for f in (0.95, 1.05):
-                tw = max(6, int(round(t_rot.shape[1] * stall_scale * f)))
-                th = max(6, int(round(t_rot.shape[0] * stall_scale * f)))
-                if th >= mh or tw >= mw:
-                    continue
-                ts = cv2.resize(t_rot, (tw, th))
-                res = cv2.matchTemplate(gray, ts, cv2.TM_CCOEFF_NORMED)
-                ys, xs = np.where(res >= 0.84)
-                for py, px in zip(ys, xs):
-                    centers.append((int(px + tw // 2), int(py + th // 2)))
-    return centers
-
-
-def _is_compact_in_stall(
-    gray: np.ndarray,
-    gray_clean: np.ndarray,
-    gyeong_rots: list[np.ndarray],
-    cx: int,
-    cy: int,
-    stall_scale: float,
-    is_small_stall: bool,
-) -> bool:
-    """Detect `경차` label in all 4 rotations inside the same stall (even if blue dot overlaps text)."""
-    if not gyeong_rots:
-        return False
-    mh, mw = gray.shape
-    r = max(24, int(round(28 * stall_scale)))
-    x0, y0 = max(0, cx - r), max(0, cy - r)
-    x1, y1 = min(mw, cx + r), min(mh, cy + r)
-    p1 = gray[y0:y1, x0:x1]
-    p2 = gray_clean[y0:y1, x0:x1]
-
-    best = 0.0
-    best_pt: Optional[tuple[int, int]] = None
-    for t_rot in gyeong_rots:
-        for f in (0.95, 1.0, 1.05):
-            tw = max(6, int(round(t_rot.shape[1] * stall_scale * f)))
-            th = max(6, int(round(t_rot.shape[0] * stall_scale * f)))
-            if th >= p1.shape[0] or tw >= p1.shape[1]:
-                continue
-            ts = cv2.resize(t_rot, (tw, th))
-            for patch in (p1, p2):
-                res = cv2.matchTemplate(patch, ts, cv2.TM_CCOEFF_NORMED)
-                mv = float(res.max())
-                if mv > best:
-                    best = mv
-                    py, px = np.unravel_index(res.argmax(), res.shape)
-                    best_pt = (x0 + int(px) + tw // 2, y0 + int(py) + th // 2)
-
-    if best_pt is None or not _same_stall(gray, cx, cy, best_pt[0], best_pt[1]):
-        return False
-    if best >= 0.84:
-        return True
-    return is_small_stall and best >= 0.72
-
-
-def detect_blue_spots(
-    map_bgr: np.ndarray,
-    stall_ctx: Optional[tuple] = None,
-) -> tuple[list[DetectedSpot], list[DetectedSpot], dict]:
+def detect_blue_spots(map_bgr: np.ndarray) -> tuple[list[DetectedSpot], list[DetectedSpot], dict]:
     """
     Detect empty parking spots (blue circular ring-dots) in a cropped map image.
-    Excludes `택배`/`회차` stalls and classifies `disabled` (blue) and `compact`/`경차` (purple).
+    Classifies disabled stalls (`kind='disabled'`) via same-stall hatched safety strips.
     """
     mh, mw = map_bgr.shape[:2]
     gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
     hatch_mask = _build_hatch_mask(map_bgr, hsv)
     hatch_near = cv2.dilate(hatch_mask, np.ones((5, 5), np.uint8))
-
-    if stall_ctx is None:
-        stalls, _, med_long, med_short = _extract_stall_geometry(gray, hsv)
-        stall_scale = max(0.75, med_short / 18.0)
-        excluded_centers = _find_excluded_stall_centers(gray, stall_scale)
-    else:
-        stalls, _, med_long, med_short, stall_scale, excluded_centers = stall_ctx
-
-    blue_clean_mask = cv2.dilate(
-        cv2.inRange(hsv, (95, 40, 45), (140, 255, 240)),
-        np.ones((3, 3), np.uint8),
-    ) > 0
-    gray_clean = gray.copy()
-    gray_clean[blue_clean_mask] = 240
-    gyeong_rots = _get_label_templates().get("gyeong", [])
 
     # Blue empty-space dots sit in H=100..135, cleanly separated from teal building blocks (H~94)
     # and gray occupied-stall icons (low saturation S<35).
@@ -357,7 +185,6 @@ def detect_blue_spots(
     max_dim = max(10, int(round(16.0 * scale)))
     min_area = max(6, int(round(28 * scale * scale)))
     max_area = max(35, int(round(160 * scale * scale)))
-    excl_r = max(24, int(round(40 * stall_scale)))
 
     spots: list[DetectedSpot] = []
 
@@ -375,31 +202,8 @@ def detect_blue_spots(
         rx, ry = float(centroids[i][0]), float(centroids[i][1])
         icx = min(mw - 1, max(0, int(round(rx))))
         icy = min(mh - 1, max(0, int(round(ry))))
-
-        # Exclude blue dots inside `택배` or `회차` stalls
-        is_excluded = False
-        for ex, ey in excluded_centers:
-            if abs(icx - ex) <= excl_r and abs(icy - ey) <= excl_r:
-                if _same_stall(gray, icx, icy, ex, ey):
-                    is_excluded = True
-                    break
-        if is_excluded:
-            continue
-
         center_b = int(map_bgr[icy, icx, 0])
-        if _is_disabled_in_stall(gray, hatch_mask, hatch_near, icx, icy, scale):
-            kind = "disabled"
-        else:
-            is_small_stall = False
-            for sx, sy, sbw, sbh, slong, sshort in stalls:
-                if sx - 2 <= icx <= sx + sbw + 2 and sy - 2 <= icy <= sy + sbh + 2:
-                    if slong <= 0.86 * med_long or sshort <= 0.86 * med_short:
-                        is_small_stall = True
-                    break
-            if _is_compact_in_stall(gray, gray_clean, gyeong_rots, icx, icy, stall_scale, is_small_stall):
-                kind = "compact"
-            else:
-                kind = "regular"
+        kind = "disabled" if _is_disabled_in_stall(gray, hatch_mask, hatch_near, icx, icy, scale) else "regular"
 
         spots.append(
             DetectedSpot(
@@ -503,32 +307,55 @@ def _find_image(directory: Path, stem: str) -> Optional[Path]:
     return None
 
 
-def count_total_stalls(
-    map_bgr: np.ndarray,
-    stall_ctx: Optional[tuple] = None,
-) -> int:
+def count_total_stalls(map_bgr: np.ndarray) -> int:
     """
-    Count total parking stalls (empty + occupied) on a cropped floor plan,
-    excluding `택배` and `회차` stalls.
+    Automatically count total parking stalls (empty + occupied) on a cropped floor plan
+    by detecting enclosed rectangular stall interiors bordered by gray stall lines.
+    Uses adaptive background white percentile so it works even on slightly dimmed frames.
     """
-    if stall_ctx is None:
-        gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY)
-        hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
-        stalls, _, _, med_short = _extract_stall_geometry(gray, hsv)
-        stall_scale = max(0.75, med_short / 18.0)
-        excluded_centers = _find_excluded_stall_centers(gray, stall_scale)
-    else:
-        stalls, _, _, _, _, excluded_centers = stall_ctx
+    gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
 
-    if not excluded_centers:
-        return len(stalls)
+    teal = cv2.inRange(hsv, (80, 60, 80), (105, 255, 255))
+    blue = cv2.inRange(hsv, (100, 45, 50), (135, 255, 235))
 
-    count = 0
-    for sx, sy, sbw, sbh, _, _ in stalls:
-        is_excl = any(sx <= ex <= sx + sbw and sy <= ey <= sy + sbh for ex, ey in excluded_centers)
-        if not is_excl:
-            count += 1
-    return count
+    non_teal = gray[teal == 0]
+    if non_teal.size == 0:
+        return 0
+    bg_white = float(np.percentile(non_teal, 90))
+    thresh = max(120.0, bg_white - 25.0)
+
+    interior = ((gray >= thresh) | (blue > 0)) & (teal == 0)
+    interior_u8 = interior.astype(np.uint8) * 255
+
+    num, _, stats, _ = cv2.connectedComponentsWithStats(interior_u8, connectivity=4)
+    cands = []
+    for i in range(1, num):
+        _, _, bw, bh, area = stats[i]
+        if bw < 10 or bh < 10 or bw > 140 or bh > 140:
+            continue
+        if area < 120 or area > 6000:
+            continue
+        long_s, short_s = max(bw, bh), min(bw, bh)
+        ratio = long_s / max(short_s, 1)
+        if not (1.15 <= ratio <= 3.2):
+            continue
+        if area / (bw * bh) < 0.45:
+            continue
+        cands.append((long_s, short_s))
+
+    if not cands:
+        return 0
+
+    med_short = float(np.median([c[1] for c in cands]))
+    med_long = float(np.median([c[0] for c in cands]))
+    stalls = [
+        c
+        for c in cands
+        if (0.55 * med_short <= c[1] <= 1.75 * med_short)
+        and (0.55 * med_long <= c[0] <= 1.65 * med_long)
+    ]
+    return len(stalls)
 
 
 def analyze_zone_image(zone_id: str, cap_path: Path, save_map: bool = True) -> Optional[dict]:
@@ -545,16 +372,9 @@ def analyze_zone_image(zone_id: str, cap_path: Path, save_map: bool = True) -> O
         cv2.imwrite(str(map_tmp), map_bgr)
         map_tmp.replace(map_out)
 
-    gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY)
-    hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
-    stalls, labels, med_long, med_short = _extract_stall_geometry(gray, hsv)
-    stall_scale = max(0.75, med_short / 18.0)
-    excluded_centers = _find_excluded_stall_centers(gray, stall_scale)
-    stall_ctx = (stalls, labels, med_long, med_short, stall_scale, excluded_centers)
-
-    regular_spots, special_spots, meta = detect_blue_spots(map_bgr, stall_ctx=stall_ctx)
+    regular_spots, special_spots, meta = detect_blue_spots(map_bgr)
     empty_count = len(regular_spots)
-    total_spots = max(count_total_stalls(map_bgr, stall_ctx=stall_ctx), empty_count)
+    total_spots = max(count_total_stalls(map_bgr), empty_count)
     now_iso = datetime.now(KST).isoformat(timespec="seconds")
 
     zmeta = parse_zone_meta(zone_id)
