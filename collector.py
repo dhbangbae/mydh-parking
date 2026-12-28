@@ -293,8 +293,8 @@ def scroll_dropdown_to_top(adb: str, device: str, dropdown_xy: tuple[int, int]) 
             return root
         prev_first = first
         mx, top_y, bot_y = _dropdown_swipe_coords(items)
-        swipe(adb, device, mx, top_y + 30, mx, bot_y - 30, 180)
-        time.sleep(0.15)
+        swipe(adb, device, mx, top_y + 30, mx, bot_y - 30, 260)
+        time.sleep(0.35)
         root = dump_ui_xml(adb, device)
     return root
 
@@ -672,12 +672,12 @@ def collect_once(
             root = open_dropdown(adb, device, dropdown_xy)
             continue
 
-        # All visible items are collected -> fast 180ms swipe (55% height) advances exactly ~5 rows
+        # All visible items are collected -> scroll down ~65% of sheet height (no fling inertia) to avoid skipping rows
         prev_visible = [z for z, _, _ in items]
         mx, top_y, bot_y = _dropdown_swipe_coords(items)
-        scroll_end_y = bot_y - max(160, int((bot_y - top_y) * 0.55))
-        swipe(adb, device, mx, bot_y, mx, scroll_end_y, 180)
-        time.sleep(0.15)
+        scroll_end_y = bot_y - max(180, int((bot_y - top_y) * 0.65))
+        swipe(adb, device, mx, bot_y, mx, scroll_end_y, 380)
+        time.sleep(0.45)
         root = dump_ui_xml(adb, device)
         after_visible = [z for z, _, _ in get_dropdown_items(root)]
 
