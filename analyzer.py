@@ -112,67 +112,47 @@ def crop_map_from_capture(img_bgr: np.ndarray) -> tuple[np.ndarray, tuple[int, i
     return img_bgr[y0:y1, x0:x1], (x0, y0, x1 - x0, y1 - y0)
 
 
-def _build_hatch_mask(map_bgr: np.ndarray, hsv: np.ndarray) -> np.ndarray:
-    """
-    Detect diagonal checkerboard safety strips that uniquely border disabled parking stalls.
-    """
-    gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    dx1 = np.abs(gray[:, 1:] - gray[:, :-1])
-    dy1 = np.abs(gray[1:, :] - gray[:-1, :])
-    chk = ((dx1[:-1, :] > 18) & (dx1[:-1, :] < 110) & (dy1[:, :-1] > 18) & (dy1[:, :-1] < 110)).astype(np.float32)
-    neutral = (hsv[:-1, :-1, 1] < 35).astype(np.float32)
-    chk_sum = cv2.boxFilter(chk * neutral, -1, (11, 11), normalize=False)
-    return (chk_sum >= 32).astype(np.uint8)
+DISABLED_STALLS_FILE = BASE_DIR / "disabled_stalls.json"
+_DISABLED_STALLS_CACHE: Optional[dict[str, list[list[float]]]] = None
 
 
-def _is_disabled_in_stall(
-    gray: np.ndarray,
-    hatch_mask: np.ndarray,
-    hatch_near: np.ndarray,
-    rx: int,
-    ry: int,
-    scale: float,
-) -> bool:
-    """
-    Check if a blue dot belongs to a disabled stall by raycasting in 8 directions
-    within the same stall rectangle (stopping at solid gray stall border walls).
-    """
-    mh, mw = gray.shape
-    max_step = max(12, int(round(26 * scale)))
-    dot_r = max(5, int(round(7 * scale)))
-    dirs = (
-        (1.0, 0.0),
-        (-1.0, 0.0),
-        (0.0, 1.0),
-        (0.0, -1.0),
-        (0.707, 0.707),
-        (-0.707, 0.707),
-        (0.707, -0.707),
-        (-0.707, -0.707),
-    )
-    for dx, dy in dirs:
-        for step in range(2, max_step + 1):
-            px = int(round(rx + dx * step))
-            py = int(round(ry + dy * step))
-            if px < 0 or px >= mw - 1 or py < 0 or py >= mh - 1:
-                break
-            if hatch_mask[py, px]:
-                return True
-            if step > dot_r and not hatch_near[py, px] and gray[py, px] < 208:
-                break
+def load_disabled_stalls() -> dict[str, list[list[float]]]:
+    """Load user-marked disabled stall bounding boxes (`[x0_pct, y0_pct, x1_pct, y1_pct]`)."""
+    global _DISABLED_STALLS_CACHE
+    if _DISABLED_STALLS_CACHE is not None:
+        return _DISABLED_STALLS_CACHE
+    if DISABLED_STALLS_FILE.exists():
+        try:
+            data = json.loads(DISABLED_STALLS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                _DISABLED_STALLS_CACHE = data
+                return _DISABLED_STALLS_CACHE
+        except Exception:
+            pass
+    _DISABLED_STALLS_CACHE = {}
+    return _DISABLED_STALLS_CACHE
+
+
+def _is_in_disabled_box(zone_id: Optional[str], x_pct: float, y_pct: float, margin: float = 0.006) -> bool:
+    if not zone_id:
+        return False
+    boxes = load_disabled_stalls().get(zone_id, [])
+    for x0, y0, x1, y1 in boxes:
+        if (x0 - margin) <= x_pct <= (x1 + margin) and (y0 - margin) <= y_pct <= (y1 + margin):
+            return True
     return False
 
 
-def detect_blue_spots(map_bgr: np.ndarray) -> tuple[list[DetectedSpot], list[DetectedSpot], dict]:
+def detect_blue_spots(
+    map_bgr: np.ndarray,
+    zone_id: Optional[str] = None,
+) -> tuple[list[DetectedSpot], list[DetectedSpot], dict]:
     """
     Detect empty parking spots (blue circular ring-dots) in a cropped map image.
-    Classifies disabled stalls (`kind='disabled'`) via same-stall hatched safety strips.
+    Classifies disabled stalls (`kind='disabled'`) strictly from user-marked boxes in `disabled_stalls.json`.
     """
     mh, mw = map_bgr.shape[:2]
-    gray = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
-    hatch_mask = _build_hatch_mask(map_bgr, hsv)
-    hatch_near = cv2.dilate(hatch_mask, np.ones((5, 5), np.uint8))
 
     # Blue empty-space dots sit in H=100..135, cleanly separated from teal building blocks (H~94)
     # and gray occupied-stall icons (low saturation S<35).
@@ -202,14 +182,16 @@ def detect_blue_spots(map_bgr: np.ndarray) -> tuple[list[DetectedSpot], list[Det
         rx, ry = float(centroids[i][0]), float(centroids[i][1])
         icx = min(mw - 1, max(0, int(round(rx))))
         icy = min(mh - 1, max(0, int(round(ry))))
+        x_pct = round(rx / mw, 5)
+        y_pct = round(ry / mh, 5)
         center_b = int(map_bgr[icy, icx, 0])
-        kind = "disabled" if _is_disabled_in_stall(gray, hatch_mask, hatch_near, icx, icy, scale) else "regular"
+        kind = "disabled" if _is_in_disabled_box(zone_id, x_pct, y_pct) else "regular"
 
         spots.append(
             DetectedSpot(
                 id=0,
-                x_pct=round(rx / mw, 5),
-                y_pct=round(ry / mh, 5),
+                x_pct=x_pct,
+                y_pct=y_pct,
                 raw_x=round(rx, 1),
                 raw_y=round(ry, 1),
                 kind=kind,
@@ -372,7 +354,7 @@ def analyze_zone_image(zone_id: str, cap_path: Path, save_map: bool = True) -> O
         cv2.imwrite(str(map_tmp), map_bgr)
         map_tmp.replace(map_out)
 
-    regular_spots, special_spots, meta = detect_blue_spots(map_bgr)
+    regular_spots, special_spots, meta = detect_blue_spots(map_bgr, zone_id=zone_id)
     empty_count = len(regular_spots)
     total_spots = max(count_total_stalls(map_bgr), empty_count)
     now_iso = datetime.now(KST).isoformat(timespec="seconds")
