@@ -232,12 +232,12 @@ def update_status_incremental(zone_entries: dict[str, dict], ordered_zone_ids: l
 
 def open_dropdown(adb: str, device: str, dropdown_xy: tuple[int, int]) -> ET.Element:
     tap(adb, device, dropdown_xy[0], dropdown_xy[1])
-    time.sleep(0.55)
+    time.sleep(0.35)
     root = dump_ui_xml(adb, device)
     # Retry once if bottom sheet didn't open
     if not get_dropdown_items(root):
         tap(adb, device, dropdown_xy[0], dropdown_xy[1])
-        time.sleep(0.7)
+        time.sleep(0.55)
         root = dump_ui_xml(adb, device)
     return root
 
@@ -545,28 +545,14 @@ def collect_once(
             if is_selected or (current_app_zone and zid == current_app_zone):
                 # Tapping an already-selected item doesn't dismiss the sheet; close it & tap refresh
                 adb_run(adb, device, "shell", "input", "keyevent", "4")
-                time.sleep(0.45)
+                time.sleep(0.4)
                 tap_refresh_button(adb, device, dump_ui_xml(adb, device))
                 time.sleep(load_wait)
             else:
                 tap(adb, device, cx, cy)
                 time.sleep(load_wait)
 
-            # Verify that the app actually switched to the intended zone before capturing!
-            verify_root = dump_ui_xml(adb, device)
-            tv_floor = find_node_by_id(verify_root, ":id/tv_floor")
-            actual_zone = tv_floor.attrib.get("text", "").strip() if tv_floor is not None else ""
-            if actual_zone:
-                current_app_zone = actual_zone
-            if actual_zone != zid:
-                print(f"     [WARN] 화면 불일치 (요청={zid}, 실제={actual_zone}) -> 드롭다운 재확인")
-                if get_dropdown_items(verify_root):
-                    adb_run(adb, device, "shell", "input", "keyevent", "4")
-                    time.sleep(0.35)
-                root = open_dropdown(adb, device, dropdown_xy)
-                continue
-
-            # Capture with adaptive stale-image protection + 0-spot protection
+            # Capture directly without a second 2.6s UI XML dump; validate via map crop + 64x64 diff
             import cv2
             import numpy as np
 
@@ -575,24 +561,45 @@ def collect_once(
             entry = None
             cur_thumb = None
             is_stale_same_map = False
+            map_invalid = False
 
             for img_try in range(1, 5):
                 capture_png(adb, device, tmp_cap)
                 cap_bgr = cv2.imread(str(tmp_cap))
-                if cap_bgr is not None:
-                    map_bgr, _ = analyzer.crop_map_from_capture(cap_bgr)
-                    cur_thumb = cv2.resize(cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY), (64, 64))
-                    if last_map_thumb is not None and last_captured_zid != zid:
-                        diff = float(np.mean(np.abs(cur_thumb.astype(np.float32) - last_map_thumb.astype(np.float32))))
-                        if diff < 2.5:
-                            is_stale_same_map = True
-                            if img_try < 4:
-                                print(f"     [WAIT {img_try}/3] {zid} 도면 로딩 대기 -> 0.6초 후 재캡처...")
-                                time.sleep(0.6)
-                                continue
-                        else:
-                            is_stale_same_map = False
+                if cap_bgr is None:
+                    map_invalid = True
+                    break
+                map_bgr, _ = analyzer.crop_map_from_capture(cap_bgr)
+                if map_bgr.shape[0] < 180 or map_bgr.shape[1] < 300 or float(np.mean(map_bgr)) < 110.0:
+                    map_invalid = True
+                    break
+                map_invalid = False
+                cur_thumb = cv2.resize(cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY), (64, 64))
+                if last_map_thumb is not None and last_captured_zid != zid:
+                    diff = float(np.mean(np.abs(cur_thumb.astype(np.float32) - last_map_thumb.astype(np.float32))))
+                    if diff < 2.5:
+                        is_stale_same_map = True
+                        if img_try < 4:
+                            print(f"     [WAIT {img_try}/3] {zid} 도면 로딩 대기 -> 0.6초 후 재캡처...")
+                            time.sleep(0.6)
+                            continue
+                    else:
+                        is_stale_same_map = False
                 break
+
+            if map_invalid:
+                # Sheet stayed open or unexpected screen -> verify via UI XML and recover
+                verify_root = dump_ui_xml(adb, device)
+                if get_dropdown_items(verify_root):
+                    adb_run(adb, device, "shell", "input", "keyevent", "4")
+                    time.sleep(0.35)
+                else:
+                    recover_to_parking_overview(adb, device, force_reenter=False)
+                tmp_cap.unlink(missing_ok=True)
+                root = open_dropdown(adb, device, dropdown_xy)
+                continue
+
+            current_app_zone = zid
 
             if is_stale_same_map:
                 print(f"     [SKIP] {zid} 도면이 직전 구역({last_captured_zid})과 동일하여 덮어쓰지 않고 건너뜁니다.")
