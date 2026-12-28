@@ -232,12 +232,12 @@ def update_status_incremental(zone_entries: dict[str, dict], ordered_zone_ids: l
 
 def open_dropdown(adb: str, device: str, dropdown_xy: tuple[int, int]) -> ET.Element:
     tap(adb, device, dropdown_xy[0], dropdown_xy[1])
-    time.sleep(0.35)
+    time.sleep(0.55)
     root = dump_ui_xml(adb, device)
     # Retry once if bottom sheet didn't open
     if not get_dropdown_items(root):
         tap(adb, device, dropdown_xy[0], dropdown_xy[1])
-        time.sleep(0.55)
+        time.sleep(0.7)
         root = dump_ui_xml(adb, device)
     return root
 
@@ -454,7 +454,7 @@ def reselect_zone_after_reenter(
 def collect_once(
     adb: str,
     device: str,
-    load_wait: float = 0.7,
+    load_wait: float = 1.5,
     max_zones: Optional[int] = None,
 ) -> list[str]:
     print(f"[{datetime.now(KST).strftime('%H:%M:%S')}] 수집 사이클 시작 (device={device})")
@@ -470,8 +470,6 @@ def collect_once(
 
     fx0, fy0, fx1, fy1 = parse_bounds(cl_floor.attrib["bounds"])
     dropdown_xy = ((fx0 + fx1) // 2, (fy0 + fy1) // 2)
-    tv_floor_init = find_node_by_id(root, ":id/tv_floor")
-    current_app_zone = tv_floor_init.attrib.get("text", "").strip() if tv_floor_init is not None else ""
 
     # Load any existing analyzed entries (with backup fallback) so interrupts NEVER wipe prior data
     existing_entries: dict[str, dict] = {}
@@ -522,6 +520,7 @@ def collect_once(
             if zid not in ordered_ids:
                 ordered_ids.append(zid)
 
+        # Pick first visible item not yet collected in this cycle
         next_target = None
         for zid, bnd, is_selected in items:
             if zid not in collected:
@@ -542,64 +541,54 @@ def collect_once(
                 }
             )
 
-            if is_selected or (current_app_zone and zid == current_app_zone):
+            if is_selected:
                 # Tapping an already-selected item doesn't dismiss the sheet; close it & tap refresh
                 adb_run(adb, device, "shell", "input", "keyevent", "4")
-                time.sleep(0.4)
+                time.sleep(0.55)
                 tap_refresh_button(adb, device, dump_ui_xml(adb, device))
                 time.sleep(load_wait)
             else:
                 tap(adb, device, cx, cy)
                 time.sleep(load_wait)
 
-            # Capture directly without a second 2.6s UI XML dump; validate via map crop + 64x64 diff
+            # Verify that the app actually switched to the intended zone before capturing!
+            verify_root = dump_ui_xml(adb, device)
+            tv_floor = find_node_by_id(verify_root, ":id/tv_floor")
+            actual_zone = tv_floor.attrib.get("text", "").strip() if tv_floor is not None else ""
+            if actual_zone != zid:
+                print(f"     [WARN] 화면 불일치 (요청={zid}, 실제={actual_zone}) -> 건너뛰고 재시도")
+                if get_dropdown_items(verify_root):
+                    adb_run(adb, device, "shell", "input", "keyevent", "4")
+                    time.sleep(0.4)
+                root = open_dropdown(adb, device, dropdown_xy)
+                continue
+
+            # Capture with stale-image protection + 0-spot protection
             import cv2
             import numpy as np
 
             tmp_cap = CAPTURES_DIR / f"_tmp_{zid}.png"
-            staged_map = analyzer.MAPS_DIR / f"._staged_{zid}.png"
             entry = None
             cur_thumb = None
             is_stale_same_map = False
-            map_invalid = False
 
-            for img_try in range(1, 5):
+            for img_try in range(1, 4):
                 capture_png(adb, device, tmp_cap)
                 cap_bgr = cv2.imread(str(tmp_cap))
-                if cap_bgr is None:
-                    map_invalid = True
-                    break
-                map_bgr, _ = analyzer.crop_map_from_capture(cap_bgr)
-                if map_bgr.shape[0] < 180 or map_bgr.shape[1] < 300 or float(np.mean(map_bgr)) < 110.0:
-                    map_invalid = True
-                    break
-                map_invalid = False
-                cur_thumb = cv2.resize(cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY), (64, 64))
-                if last_map_thumb is not None and last_captured_zid != zid:
-                    diff = float(np.mean(np.abs(cur_thumb.astype(np.float32) - last_map_thumb.astype(np.float32))))
-                    if diff < 2.5:
-                        is_stale_same_map = True
-                        if img_try < 4:
-                            print(f"     [WAIT {img_try}/3] {zid} 도면 로딩 대기 -> 0.6초 후 재캡처...")
-                            time.sleep(0.6)
-                            continue
-                    else:
-                        is_stale_same_map = False
+                if cap_bgr is not None:
+                    map_bgr, _ = analyzer.crop_map_from_capture(cap_bgr)
+                    cur_thumb = cv2.resize(cv2.cvtColor(map_bgr, cv2.COLOR_BGR2GRAY), (64, 64))
+                    if last_map_thumb is not None and last_captured_zid != zid:
+                        diff = float(np.mean(np.abs(cur_thumb.astype(np.float32) - last_map_thumb.astype(np.float32))))
+                        if diff < 2.5:
+                            is_stale_same_map = True
+                            if img_try < 3:
+                                print(f"     [WAIT {img_try}/2] {zid} 도면 로딩 지연(이전 구역과 동일) -> 1.2초 대기 후 재캡처...")
+                                time.sleep(1.2)
+                                continue
+                        else:
+                            is_stale_same_map = False
                 break
-
-            if map_invalid:
-                # Sheet stayed open or unexpected screen -> verify via UI XML and recover
-                verify_root = dump_ui_xml(adb, device)
-                if get_dropdown_items(verify_root):
-                    adb_run(adb, device, "shell", "input", "keyevent", "4")
-                    time.sleep(0.35)
-                else:
-                    recover_to_parking_overview(adb, device, force_reenter=False)
-                tmp_cap.unlink(missing_ok=True)
-                root = open_dropdown(adb, device, dropdown_xy)
-                continue
-
-            current_app_zone = zid
 
             if is_stale_same_map:
                 print(f"     [SKIP] {zid} 도면이 직전 구역({last_captured_zid})과 동일하여 덮어쓰지 않고 건너뜁니다.")
@@ -608,13 +597,12 @@ def collect_once(
                 root = open_dropdown(adb, device, dropdown_xy)
                 continue
 
-            # Single-pass analysis with staged map output (no duplicate analysis!)
-            entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=False, stage_map=True)
+            entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=False)
 
             if entry is not None and entry["empty_count"] == 0:
                 if reselect_zone_after_reenter(adb, device, dropdown_xy, zid, load_wait):
                     capture_png(adb, device, tmp_cap)
-                    entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=False, stage_map=True)
+                    entry = analyzer.analyze_zone_image(zid, tmp_cap, save_map=False)
 
             if entry is not None and entry["empty_count"] == 0:
                 consecutive_zeros += 1
@@ -624,12 +612,10 @@ def collect_once(
                         f"     [SKIP] {zid} 여전히 0자리 -> 이전 정상 데이터 유지 "
                         f"(기존 {prev_entry['empty_count']}대)"
                     )
-                    staged_map.unlink(missing_ok=True)
                 else:
                     target_cap = CAPTURES_DIR / f"{zid}.png"
                     tmp_cap.replace(target_cap)
-                    if staged_map.exists():
-                        staged_map.replace(analyzer.MAPS_DIR / f"{zid}.png")
+                    entry = analyzer.analyze_zone_image(zid, target_cap, save_map=True)
                     if entry is not None:
                         existing_entries[zid] = entry
                 if consecutive_zeros >= 3:
@@ -640,7 +626,6 @@ def collect_once(
                     print(f"  [ABORT & RE-ENTER] {msg}")
                     write_collector_status({"state": "error", "collected": len(collected), "message": msg})
                     tmp_cap.unlink(missing_ok=True)
-                    staged_map.unlink(missing_ok=True)
                     recover_to_parking_overview(adb, device, force_reenter=True)
                     raise RuntimeError(msg)
             else:
@@ -648,15 +633,14 @@ def collect_once(
                 if entry is not None:
                     target_cap = CAPTURES_DIR / f"{zid}.png"
                     tmp_cap.replace(target_cap)
-                    if staged_map.exists():
-                        staged_map.replace(analyzer.MAPS_DIR / f"{zid}.png")
-                    existing_entries[zid] = entry
-                    last_captured_zid = zid
-                    last_map_thumb = cur_thumb
-                    print(f"     완료: 빈자리 {entry['empty_count']} / {entry['total_spots']}대")
+                    saved_entry = analyzer.analyze_zone_image(zid, target_cap, save_map=True)
+                    if saved_entry is not None:
+                        existing_entries[zid] = saved_entry
+                        last_captured_zid = zid
+                        last_map_thumb = cur_thumb
+                        print(f"     완료: 빈자리 {saved_entry['empty_count']} / {saved_entry['total_spots']}대")
 
             tmp_cap.unlink(missing_ok=True)
-            staged_map.unlink(missing_ok=True)
             collected.add(zid)
             update_status_incremental(existing_entries, all_35_ids)
 
@@ -672,12 +656,11 @@ def collect_once(
             root = open_dropdown(adb, device, dropdown_xy)
             continue
 
-        # All visible items are collected -> scroll down ~65% of sheet height (no fling inertia) to avoid skipping rows
+        # All visible items are collected -> scroll down to reveal next batch
         prev_visible = [z for z, _, _ in items]
         mx, top_y, bot_y = _dropdown_swipe_coords(items)
-        scroll_end_y = bot_y - max(180, int((bot_y - top_y) * 0.65))
-        swipe(adb, device, mx, bot_y, mx, scroll_end_y, 380)
-        time.sleep(0.45)
+        swipe(adb, device, mx, bot_y, mx, top_y, 350)
+        time.sleep(0.5)
         root = dump_ui_xml(adb, device)
         after_visible = [z for z, _, _ in get_dropdown_items(root)]
 
@@ -722,7 +705,7 @@ def main() -> None:
     parser.add_argument("--adb", default=None, help="Path to adb.exe")
     parser.add_argument("--device", default="auto", help="ADB device serial (default: auto, prefers USB phone)")
     parser.add_argument("--interval", type=int, default=0, help="Seconds to wait between full cycles (default: 0 = immediate)")
-    parser.add_argument("--wait", type=float, default=0.7, help="Seconds to wait after tapping a zone (default: 0.7)")
+    parser.add_argument("--wait", type=float, default=1.5, help="Seconds to wait after tapping a zone (default: 1.5)")
     parser.add_argument("--once", action="store_true", help="Run one collection cycle and exit")
     parser.add_argument("--publish", action="store_true", help="Automatically publish to GitHub Pages after each cycle")
     parser.add_argument("--max-zones", type=int, default=None, help="Limit number of zones (for quick testing)")
