@@ -656,10 +656,11 @@ def collect_once(
             root = open_dropdown(adb, device, dropdown_xy)
             continue
 
-        # All visible items are collected -> scroll down to reveal next batch
+        # All visible items are collected -> scroll down ~55% of sheet height (420ms, no fling) to keep overlap
         prev_visible = [z for z, _, _ in items]
         mx, top_y, bot_y = _dropdown_swipe_coords(items)
-        swipe(adb, device, mx, bot_y, mx, top_y, 350)
+        scroll_end_y = bot_y - max(160, int((bot_y - top_y) * 0.55))
+        swipe(adb, device, mx, bot_y, mx, scroll_end_y, 420)
         time.sleep(0.5)
         root = dump_ui_xml(adb, device)
         after_visible = [z for z, _, _ in get_dropdown_items(root)]
@@ -694,6 +695,10 @@ def collect_once(
         }
     )
     print(f"[{datetime.now(KST).strftime('%H:%M:%S')}] 수집 완료: 총 {len(collected)}개 구역")
+    if not max_zones:
+        missed = [z for z in all_35_ids if z not in collected]
+        if missed:
+            print(f"  [WARN] 누락된 구역 ({len(missed)}개): {', '.join(missed)}")
     if not max_zones and len(collected) < 30:
         raise RuntimeError(f"부분 수집 감지 ({len(collected)}/35개 구역) -> 배포 생략 후 재시도")
 
