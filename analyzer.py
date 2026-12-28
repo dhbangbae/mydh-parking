@@ -358,7 +358,12 @@ def count_total_stalls(map_bgr: np.ndarray) -> int:
     return len(stalls)
 
 
-def analyze_zone_image(zone_id: str, cap_path: Path, save_map: bool = True) -> Optional[dict]:
+def analyze_zone_image(
+    zone_id: str,
+    cap_path: Path,
+    save_map: bool = True,
+    stage_map: bool = False,
+) -> Optional[dict]:
     """Crop a single zone's screenshot into assets/maps/{zone_id}.png and analyze empty & total spots."""
     MAPS_DIR.mkdir(parents=True, exist_ok=True)
     cap_bgr = cv2.imread(str(cap_path))
@@ -367,7 +372,10 @@ def analyze_zone_image(zone_id: str, cap_path: Path, save_map: bool = True) -> O
 
     map_bgr, crop_box = crop_map_from_capture(cap_bgr)
     map_out = MAPS_DIR / f"{zone_id}.png"
-    if save_map:
+    if stage_map:
+        map_staged = MAPS_DIR / f"._staged_{zone_id}.png"
+        cv2.imwrite(str(map_staged), map_bgr)
+    elif save_map:
         map_tmp = MAPS_DIR / f"._tmp_{zone_id}.png"
         cv2.imwrite(str(map_tmp), map_bgr)
         map_tmp.replace(map_out)
@@ -382,7 +390,7 @@ def analyze_zone_image(zone_id: str, cap_path: Path, save_map: bool = True) -> O
         **zmeta,
         "has_capture": True,
         "map_url": f"/assets/maps/{map_out.name}",
-        "capture_url": f"/assets/captures/{cap_path.name}",
+        "capture_url": f"/assets/captures/{zone_id}.png",
         "total_spots": total_spots,
         "empty_count": empty_count,
         "occupied_count": max(0, total_spots - empty_count),
