@@ -24,6 +24,7 @@ KST = timezone(timedelta(hours=9))
 BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 MAPS_DIR = BASE_DIR / "assets" / "maps"
+WEBP_CACHE_DIR = BASE_DIR / "assets" / "maps_webp"
 DIST_DIR = BASE_DIR / "dist"
 CONFIG_FILE = BASE_DIR / "publish_config.json"
 
@@ -81,6 +82,7 @@ def build_static_site() -> Path:
     #    and strip verbose debug fields from public parking_status.json
     from PIL import Image
 
+    WEBP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     status = analyzer.load_status_safe() or analyzer.analyze_all_zones()
     copied_maps = 0
     for z in status.get("zones", []):
@@ -94,8 +96,11 @@ def build_static_site() -> Path:
             map_src = MAPS_DIR / f"{z['id']}.png"
             if map_src.exists():
                 webp_name = f"{z['id']}.webp"
-                with Image.open(map_src) as im:
-                    im.save(DIST_DIR / "maps" / webp_name, format="WEBP", quality=88, method=4)
+                webp_cached = WEBP_CACHE_DIR / webp_name
+                if (not webp_cached.exists()) or (map_src.stat().st_mtime > webp_cached.stat().st_mtime):
+                    with Image.open(map_src) as im:
+                        im.save(webp_cached, format="WEBP", quality=88, method=4)
+                shutil.copy2(webp_cached, DIST_DIR / "maps" / webp_name)
                 z["map_url"] = f"./maps/{webp_name}"
                 copied_maps += 1
             else:
@@ -134,8 +139,13 @@ def sync_latest_web_from_main() -> None:
         pass
 
 
-def publish(repo_url: Optional[str] = None, branch: Optional[str] = None, build_only: bool = False) -> None:
-    if not build_only:
+def publish(
+    repo_url: Optional[str] = None,
+    branch: Optional[str] = None,
+    build_only: bool = False,
+    sync_main: bool = True,
+) -> None:
+    if not build_only and sync_main:
         sync_latest_web_from_main()
     build_static_site()
     if build_only:

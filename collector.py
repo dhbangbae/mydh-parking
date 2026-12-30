@@ -27,6 +27,7 @@ BASE_DIR = Path(__file__).resolve().parent
 CAPTURES_DIR = BASE_DIR / "assets" / "captures"
 DATA_DIR = BASE_DIR / "data"
 COLLECTOR_STATUS_FILE = DATA_DIR / "collector_status.json"
+RESUME_STATE_FILE = DATA_DIR / "resume_state.json"
 
 DEFAULT_ADB_CANDIDATES = [
     str(Path(os.environ.get("LOCALAPPDATA", "")) / "Android" / "Sdk" / "platform-tools" / "adb.exe"),
@@ -279,11 +280,46 @@ def tap_refresh_button(adb: str, device: str, root: Optional[ET.Element] = None)
     tap(adb, device, 988, 160)
 
 
+def load_resume_zone() -> Optional[str]:
+    if RESUME_STATE_FILE.exists():
+        try:
+            data = json.loads(RESUME_STATE_FILE.read_text(encoding="utf-8"))
+            z = data.get("last_completed_zone")
+            if isinstance(z, str) and z.strip():
+                return z.strip()
+        except Exception:
+            pass
+    return None
+
+
+def save_resume_zone(zone_id: Optional[str]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "last_completed_zone": zone_id,
+        "updated_at": datetime.now(KST).isoformat(timespec="seconds"),
+    }
+    analyzer.write_json_atomic(RESUME_STATE_FILE, payload, make_backup=False)
+
+
 def scroll_dropdown_to_top(adb: str, device: str, dropdown_xy: tuple[int, int]) -> ET.Element:
-    """Safely scroll the bottom sheet RecyclerView to the very first item without dismissing the sheet."""
+    """Quickly scroll the bottom sheet RecyclerView to the very first item without dismissing the sheet."""
+    root = dump_ui_xml(adb, device)
+    items = get_dropdown_items(root)
+    if not items:
+        return open_dropdown(adb, device, dropdown_xy)
+    if items[0][0] == "A_B1_1":
+        return root
+
+    # Burst 4 fast upward swipes inside RecyclerView before dumping XML (saves ~15s vs per-swipe dumps)
+    mx, top_y, bot_y = _dropdown_swipe_coords(items)
+    start_y = min(bot_y, top_y + 80)
+    for _ in range(4):
+        swipe(adb, device, mx, start_y, mx, bot_y - 20, 200)
+        time.sleep(0.15)
+
     root = dump_ui_xml(adb, device)
     prev_first = None
-    for _ in range(10):
+    for _ in range(6):
         items = get_dropdown_items(root)
         if not items:
             # Sheet was dismissed by overscroll -> reopen and return
@@ -293,8 +329,8 @@ def scroll_dropdown_to_top(adb: str, device: str, dropdown_xy: tuple[int, int]) 
             return root
         prev_first = first
         mx, top_y, bot_y = _dropdown_swipe_coords(items)
-        swipe(adb, device, mx, top_y + 30, mx, bot_y - 30, 200)
-        time.sleep(0.2)
+        swipe(adb, device, mx, min(bot_y, top_y + 80), mx, bot_y - 20, 200)
+        time.sleep(0.15)
         root = dump_ui_xml(adb, device)
     return root
 
@@ -456,6 +492,7 @@ def collect_once(
     device: str,
     load_wait: float = 1.5,
     max_zones: Optional[int] = None,
+    publish_each: bool = False,
 ) -> list[str]:
     print(f"[{datetime.now(KST).strftime('%H:%M:%S')}] 수집 사이클 시작 (device={device})")
     write_collector_status({"state": "running", "collected": 0, "current_zone": None, "message": "화면 확인 중..."})
@@ -488,14 +525,32 @@ def collect_once(
                 if restored is not None:
                     existing_entries[zid] = restored
 
-    # 2. Open dropdown and safely scroll to top
-    root = open_dropdown(adb, device, dropdown_xy)
-    root = scroll_dropdown_to_top(adb, device, dropdown_xy)
-
     all_35_ids = [z["id"] for z in analyzer.load_zone_definitions()]
     all_35_set = set(all_35_ids)
     ordered_ids: list[str] = []
     collected: set[str] = set()
+
+    # Check if we should resume from the next zone after the last completed zone
+    resume_target_idx = 0
+    if not max_zones:
+        last_done = load_resume_zone()
+        if last_done in all_35_ids:
+            idx = all_35_ids.index(last_done)
+            if idx < len(all_35_ids) - 1:
+                resume_target_idx = idx + 1
+                collected.update(all_35_ids[:resume_target_idx])
+                print(f"[RESUME] 마지막 업데이트({last_done}) 다음 구역({all_35_ids[resume_target_idx]})부터 이어서 스캔합니다.")
+
+    # 2. Open dropdown; scroll to top only if starting fresh or if current view is past resume target
+    root = open_dropdown(adb, device, dropdown_xy)
+    if resume_target_idx == 0:
+        root = scroll_dropdown_to_top(adb, device, dropdown_xy)
+    else:
+        cur_items = get_dropdown_items(root)
+        if cur_items:
+            first_vis = cur_items[0][0]
+            if first_vis in all_35_ids and all_35_ids.index(first_vis) > resume_target_idx:
+                root = scroll_dropdown_to_top(adb, device, dropdown_xy)
     stale_scrolls = 0
     consecutive_zeros = 0
     last_captured_zid: Optional[str] = None
@@ -643,6 +698,15 @@ def collect_once(
             tmp_cap.unlink(missing_ok=True)
             collected.add(zid)
             update_status_incremental(existing_entries, all_35_ids)
+            if not max_zones:
+                save_resume_zone(zid)
+
+            if publish_each:
+                try:
+                    import publisher
+                    publisher.publish(sync_main=False)
+                except Exception as pub_exc:
+                    print(f"     [WARN] {zid} 즉시 배포 중 오류 (수집 계속): {pub_exc}")
 
             if max_zones and len(collected) >= max_zones:
                 print(f"최대 테스트 구역 수({max_zones}) 도달로 종료합니다.")
@@ -661,7 +725,7 @@ def collect_once(
         mx, top_y, bot_y = _dropdown_swipe_coords(items)
         scroll_end_y = bot_y - max(160, int((bot_y - top_y) * 0.55))
         swipe(adb, device, mx, bot_y, mx, scroll_end_y, 240)
-        time.sleep(0.2)
+        time.sleep(0.05)
         root = dump_ui_xml(adb, device)
         after_visible = [z for z, _, _ in get_dropdown_items(root)]
 
@@ -699,6 +763,8 @@ def collect_once(
         missed = [z for z in all_35_ids if z not in collected]
         if missed:
             print(f"  [WARN] 누락된 구역 ({len(missed)}개): {', '.join(missed)}")
+    if not max_zones and all_35_set.issubset(collected):
+        save_resume_zone(None)
     if not max_zones and len(collected) < 30:
         raise RuntimeError(f"부분 수집 감지 ({len(collected)}/35개 구역) -> 배포 생략 후 재시도")
 
@@ -712,7 +778,7 @@ def main() -> None:
     parser.add_argument("--interval", type=int, default=0, help="Seconds to wait between full cycles (default: 0 = immediate)")
     parser.add_argument("--wait", type=float, default=1.5, help="Seconds to wait after tapping a zone (default: 1.5)")
     parser.add_argument("--once", action="store_true", help="Run one collection cycle and exit")
-    parser.add_argument("--publish", action="store_true", help="Automatically publish to GitHub Pages after each cycle")
+    parser.add_argument("--publish", action="store_true", help="Automatically publish to GitHub Pages after each zone")
     parser.add_argument("--max-zones", type=int, default=None, help="Limit number of zones (for quick testing)")
     args = parser.parse_args()
 
@@ -721,20 +787,17 @@ def main() -> None:
     print(f"Using ADB: {adb} (device={device})")
 
     if args.once:
-        collect_once(adb, device, load_wait=args.wait, max_zones=args.max_zones)
-        if args.publish:
-            import publisher
-            publisher.publish()
+        collect_once(adb, device, load_wait=args.wait, max_zones=args.max_zones, publish_each=args.publish)
         return
 
     while True:
         cycle_ok = False
         try:
-            device = resolve_device(adb, args.device)
-            collect_once(adb, device, load_wait=args.wait, max_zones=args.max_zones)
             if args.publish:
                 import publisher
-                publisher.publish()
+                publisher.sync_latest_web_from_main()
+            device = resolve_device(adb, args.device)
+            collect_once(adb, device, load_wait=args.wait, max_zones=args.max_zones, publish_each=args.publish)
             cycle_ok = True
         except Exception as exc:
             print(f"[ERROR] 수집/배포 중 오류 발생 (배포 생략): {exc}")
