@@ -610,6 +610,10 @@ body {
   background: #2563eb;
 }
 
+.spot-marker.compact {
+  background: #f97316;
+}
+
 .empty-state {
   text-align: center;
   max-width: 440px;

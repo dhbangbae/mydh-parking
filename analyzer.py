@@ -113,31 +113,36 @@ def crop_map_from_capture(img_bgr: np.ndarray) -> tuple[np.ndarray, tuple[int, i
 
 
 DISABLED_STALLS_FILE = BASE_DIR / "disabled_stalls.json"
-_DISABLED_STALLS_CACHE: Optional[dict[str, list[list[float]]]] = None
+COMPACT_STALLS_FILE = BASE_DIR / "compact_stalls.json"
+_STALL_BOXES_CACHE: dict[Path, dict[str, list[list[float]]]] = {}
 
 
-def load_disabled_stalls() -> dict[str, list[list[float]]]:
-    """Load user-marked disabled stall bounding boxes (`[x0_pct, y0_pct, x1_pct, y1_pct]`)."""
-    global _DISABLED_STALLS_CACHE
-    if _DISABLED_STALLS_CACHE is not None:
-        return _DISABLED_STALLS_CACHE
-    if DISABLED_STALLS_FILE.exists():
+def _load_stall_boxes(path: Path) -> dict[str, list[list[float]]]:
+    """Load and cache user-marked stall bounding boxes (`[x0_pct, y0_pct, x1_pct, y1_pct]`)."""
+    if path in _STALL_BOXES_CACHE:
+        return _STALL_BOXES_CACHE[path]
+    data: dict[str, list[list[float]]] = {}
+    if path.exists():
         try:
-            data = json.loads(DISABLED_STALLS_FILE.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                _DISABLED_STALLS_CACHE = data
-                return _DISABLED_STALLS_CACHE
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
         except Exception:
             pass
-    _DISABLED_STALLS_CACHE = {}
-    return _DISABLED_STALLS_CACHE
+    _STALL_BOXES_CACHE[path] = data
+    return data
 
 
-def _is_in_disabled_box(zone_id: Optional[str], x_pct: float, y_pct: float, margin: float = 0.006) -> bool:
+def _is_in_stall_boxes(
+    boxes_map: dict[str, list[list[float]]],
+    zone_id: Optional[str],
+    x_pct: float,
+    y_pct: float,
+    margin: float = 0.006,
+) -> bool:
     if not zone_id:
         return False
-    boxes = load_disabled_stalls().get(zone_id, [])
-    for x0, y0, x1, y1 in boxes:
+    for x0, y0, x1, y1 in boxes_map.get(zone_id, []):
         if (x0 - margin) <= x_pct <= (x1 + margin) and (y0 - margin) <= y_pct <= (y1 + margin):
             return True
     return False
@@ -149,10 +154,12 @@ def detect_blue_spots(
 ) -> tuple[list[DetectedSpot], list[DetectedSpot], dict]:
     """
     Detect empty parking spots (blue circular ring-dots) in a cropped map image.
-    Classifies disabled stalls (`kind='disabled'`) strictly from user-marked boxes in `disabled_stalls.json`.
+    Classifies `disabled` and `compact` stalls strictly from user-marked boxes.
     """
     mh, mw = map_bgr.shape[:2]
     hsv = cv2.cvtColor(map_bgr, cv2.COLOR_BGR2HSV)
+    disabled_boxes = _load_stall_boxes(DISABLED_STALLS_FILE)
+    compact_boxes = _load_stall_boxes(COMPACT_STALLS_FILE)
 
     # Blue empty-space dots sit in H=100..135, cleanly separated from teal building blocks (H~94)
     # and gray occupied-stall icons (low saturation S<35).
@@ -185,7 +192,12 @@ def detect_blue_spots(
         x_pct = round(rx / mw, 5)
         y_pct = round(ry / mh, 5)
         center_b = int(map_bgr[icy, icx, 0])
-        kind = "disabled" if _is_in_disabled_box(zone_id, x_pct, y_pct) else "regular"
+        if _is_in_stall_boxes(disabled_boxes, zone_id, x_pct, y_pct):
+            kind = "disabled"
+        elif _is_in_stall_boxes(compact_boxes, zone_id, x_pct, y_pct):
+            kind = "compact"
+        else:
+            kind = "regular"
 
         spots.append(
             DetectedSpot(
