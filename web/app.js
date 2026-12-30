@@ -288,8 +288,7 @@ function updateCollectButton() {
   const updatedText = `마지막 업데이트: ${formatTime(state.data?.updated_at)}`;
   if (!IS_LOCAL_API) {
     els.btnCollect.style.display = "none";
-    els.collectorBanner.textContent = "";
-    els.collectorBanner.style.display = "none";
+    els.collectorBanner.textContent = updatedText;
     return;
   }
 
@@ -490,8 +489,7 @@ function renderViewer() {
   els.emptyState.classList.add("hidden");
   els.mapStage.style.display = "inline-block";
   const zTotal = zone.total_spots || zone.empty_count;
-  const zoneUpdated = zone.updated_at ? ` · 업데이트 ${formatTime(zone.updated_at)}` : "";
-  els.currentZoneBadge.textContent = `빈자리 ${zone.empty_count} / 전체 ${zTotal}대${zoneUpdated}`;
+  els.currentZoneBadge.textContent = `빈자리 ${zone.empty_count} / 전체 ${zTotal}대`;
 
   const imgKey = `${zone.id}|${zone.updated_at || ""}`;
   if (state.lastImageKey !== imgKey) {

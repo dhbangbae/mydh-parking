@@ -449,8 +449,7 @@ body {
 .viewer-title {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 10px;
 }
 
 .viewer-title h2 {
