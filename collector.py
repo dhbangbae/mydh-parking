@@ -280,22 +280,30 @@ def tap_refresh_button(adb: str, device: str, root: Optional[ET.Element] = None)
     tap(adb, device, 988, 160)
 
 
-def load_resume_zone() -> Optional[str]:
+ZONE_GROUPS: list[tuple[str, tuple[str, ...]]] = [
+    ("A_B1~A_B3", ("A_B1_", "A_B2_", "A_B3_")),
+    ("A_B4~A_B6", ("A_B4_", "A_B5_", "A_B6_")),
+    ("B_B1~B_B2", ("B_B1_", "B_B2_")),
+    ("B_B3~B_B4", ("B_B3_", "B_B4_")),
+]
+
+
+def load_resume_group() -> int:
     if RESUME_STATE_FILE.exists():
         try:
             data = json.loads(RESUME_STATE_FILE.read_text(encoding="utf-8"))
-            z = data.get("last_completed_zone")
-            if isinstance(z, str) and z.strip():
-                return z.strip()
+            idx = data.get("next_group_idx", 0)
+            if isinstance(idx, int) and 0 <= idx < len(ZONE_GROUPS):
+                return idx
         except Exception:
             pass
-    return None
+    return 0
 
 
-def save_resume_zone(zone_id: Optional[str]) -> None:
+def save_resume_group(next_group_idx: int) -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     payload = {
-        "last_completed_zone": zone_id,
+        "next_group_idx": next_group_idx,
         "updated_at": datetime.now(KST).isoformat(timespec="seconds"),
     }
     analyzer.write_json_atomic(RESUME_STATE_FILE, payload, make_backup=False)
@@ -530,16 +538,28 @@ def collect_once(
     ordered_ids: list[str] = []
     collected: set[str] = set()
 
-    # Check if we should resume from the next zone after the last completed zone
+    group_zones: list[list[str]] = [
+        [z for z in all_35_ids if z.startswith(prefixes)] for _, prefixes in ZONE_GROUPS
+    ]
+    zone_to_group: dict[str, int] = {
+        z: gi for gi, gz in enumerate(group_zones) for z in gz
+    }
+    published_groups: set[int] = set()
+
+    # Resume from the start of the interrupted group (skipping already-published groups)
     resume_target_idx = 0
     if not max_zones:
-        last_done = load_resume_zone()
-        if last_done in all_35_ids:
-            idx = all_35_ids.index(last_done)
-            if idx < len(all_35_ids) - 1:
-                resume_target_idx = idx + 1
-                collected.update(all_35_ids[:resume_target_idx])
-                print(f"[RESUME] 마지막 업데이트({last_done}) 다음 구역({all_35_ids[resume_target_idx]})부터 이어서 스캔합니다.")
+        next_group = load_resume_group()
+        if 0 < next_group < len(ZONE_GROUPS):
+            for gi in range(next_group):
+                collected.update(group_zones[gi])
+                published_groups.add(gi)
+            first_of_group = group_zones[next_group][0]
+            resume_target_idx = all_35_ids.index(first_of_group)
+            print(
+                f"[RESUME] 중단 지점 그룹 {ZONE_GROUPS[next_group][0]} "
+                f"처음({first_of_group})부터 이어서 스캔합니다."
+            )
 
     # 2. Open dropdown; scroll to top only if starting fresh or if current view is past resume target
     root = open_dropdown(adb, device, dropdown_xy)
@@ -698,15 +718,23 @@ def collect_once(
             tmp_cap.unlink(missing_ok=True)
             collected.add(zid)
             update_status_incremental(existing_entries, all_35_ids)
-            if not max_zones:
-                save_resume_zone(zid)
 
-            if publish_each:
-                try:
-                    import publisher
-                    publisher.publish(sync_main=False)
-                except Exception as pub_exc:
-                    print(f"     [WARN] {zid} 즉시 배포 중 오류 (수집 계속): {pub_exc}")
+            g_idx = zone_to_group.get(zid)
+            if (
+                not max_zones
+                and g_idx is not None
+                and g_idx not in published_groups
+                and set(group_zones[g_idx]).issubset(collected)
+            ):
+                print(f"  [GROUP] {ZONE_GROUPS[g_idx][0]} 그룹 완료 -> 웹사이트 업데이트")
+                if publish_each:
+                    try:
+                        import publisher
+                        publisher.publish(sync_main=False)
+                    except Exception as pub_exc:
+                        print(f"     [WARN] 그룹 배포 중 오류 (수집 계속): {pub_exc}")
+                published_groups.add(g_idx)
+                save_resume_group(g_idx + 1 if g_idx + 1 < len(ZONE_GROUPS) else 0)
 
             if max_zones and len(collected) >= max_zones:
                 print(f"최대 테스트 구역 수({max_zones}) 도달로 종료합니다.")
@@ -764,9 +792,18 @@ def collect_once(
         if missed:
             print(f"  [WARN] 누락된 구역 ({len(missed)}개): {', '.join(missed)}")
     if not max_zones and all_35_set.issubset(collected):
-        save_resume_zone(None)
+        save_resume_group(0)
     if not max_zones and len(collected) < 30:
         raise RuntimeError(f"부분 수집 감지 ({len(collected)}/35개 구역) -> 배포 생략 후 재시도")
+
+    # If the final group missed 1 zone and wasn't published yet, publish remaining updates once at cycle end
+    if publish_each and not max_zones and len(published_groups) < len(ZONE_GROUPS):
+        try:
+            import publisher
+            publisher.publish(sync_main=False)
+        except Exception as pub_exc:
+            print(f"  [WARN] 마무리 배포 중 오류: {pub_exc}")
+        save_resume_group(0)
 
     return ordered_ids
 
